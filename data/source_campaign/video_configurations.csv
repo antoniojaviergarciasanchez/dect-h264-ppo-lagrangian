@@ -1,0 +1,17 @@
+config_id,split,target_bitrate_kbps,target_fps,gop,aggregation,drop_mode,purpose
+C0,train,200,10,3,10,idr_gated,Existing fixed operating point
+C1,train,150,10,3,10,idr_gated,Low bitrate effect
+C2,train,300,10,3,10,idr_gated,High bitrate effect
+C3,train,200,6,3,10,idr_gated,Low frame-rate effect
+C4,train,200,8,3,10,idr_gated,Intermediate frame-rate effect
+C5,train,200,10,6,10,idr_gated,Intermediate GOP effect
+C6,train,200,10,10,10,idr_gated,Long GOP effect
+C7,train,200,10,3,4,idr_gated,Low aggregation effect
+C8,train,200,10,3,6,idr_gated,Intermediate aggregation effect
+C9,train,200,10,3,10,retain,Retain policy effect
+C10,train,200,10,3,10,drop_old,Freshness-oriented dropping effect
+C11,train,300,10,10,4,drop_old,High-load interaction
+H1,test,250,8,6,8,idr_gated,Held-out interpolation point
+H2,test,250,10,10,6,drop_old,Held-out GOP and aggregation interaction
+H3,test,150,8,6,4,retain,Held-out low-rate interaction
+H4,test,300,8,6,8,idr_gated,Held-out high-rate interaction

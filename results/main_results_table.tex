@@ -1,0 +1,15 @@
+\begin{table*}[!t]
+\centering
+\caption{Performance over the held-out dynamic route profiles. Values are means over training seeds, evaluation seeds, and routes.}
+\label{tab:main_results}
+\begin{tabular}{lrrrrrrr}
+\toprule
+Method & PSNR-Y (dB) & FPS & Loss (\%) & Latency (ms) & Gaps & RF energy (mJ/Mbit) & Feasible (\%) \\
+\midrule
+Fixed & 34.20 & 7.92 & 1.04 & 484.0 & 2.73 & 10.5 & 73.3 \\
+QARC-DECT & 32.98 & 7.97 & 0.36 & 457.9 & 1.28 & 10.9 & 93.3 \\
+PPO & 34.45 & 7.82 & 2.03 & 497.9 & 4.15 & 63.0 & 57.3 \\
+PPO-Lagrangian & 34.33 & 7.82 & 1.14 & 491.0 & 1.93 & 42.8 & 82.7 \\
+\bottomrule
+\end{tabular}
+\end{table*}

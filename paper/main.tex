@@ -1,0 +1,433 @@
+\documentclass[journal]{IEEEtran}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{tabularx}
+\usepackage{url}
+\usepackage{xcolor}
+\usepackage{placeins}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+
+\graphicspath{{figures/}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\vect}[1]{\boldsymbol{#1}}
+\newcommand{\ind}{\mathbb{I}}
+
+\definecolor{sourceblue}{HTML}{1F5D99}
+\definecolor{radiogreen}{HTML}{1B7F5A}
+\definecolor{receiverorange}{HTML}{C45A11}
+\definecolor{policyviolet}{HTML}{6D3FC0}
+\definecolor{softgray}{HTML}{F3F5F7}
+
+\begin{document}
+
+\title{Constraint-Aware Deep Reinforcement Learning for Embedded H.264 Video over DECT NR+}
+
+\author{Antonio-Javier~Garcia-Sanchez,~\IEEEmembership{Member,~IEEE,}
+Joan~Garcia~Haro,~\IEEEmembership{Member,~IEEE,}
+and~Maria~Dolores~Perez~Guirao%
+\thanks{A.-J. Garcia-Sanchez and J. Garcia Haro are with the Department of Information Technologies and Communications, Universidad Politecnica de Cartagena, Cartagena, Spain. Corresponding author: A.-J. Garcia-Sanchez (e-mail: antoniojavier.garcia@upct.es).}%
+\thanks{M. D. Perez Guirao is with the Faculty of Electrical Engineering and Information Technology, Ostfalia University of Applied Sciences, Wolfenbuttel, Germany.}}
+
+\maketitle
+
+\begin{abstract}
+Infrastructure-independent video from mobile embedded platforms requires adaptation across the codec, local interfaces, and radio link, rather than bitrate selection alone. This paper presents a constraint-aware deep reinforcement learning controller for H.264/AVC video over DECT New Radio Plus (DECT NR+). A standards-parameterized digital testbed represents free-space propagation, modulation and coding, transmit power, H.264 fragmentation, application-record aggregation, bounded queues, decoder synchronization, and receiver output. An initial campaign comprises 69,120 60-s episodes spanning 16 video configurations, nine distances up to 1 km, five modulation and coding schemes, 16 power levels, two scene classes, and three repetitions. The resulting feasibility envelope retains MCS 4 for dynamic operation and defines a reduced action space in which a Proximal Policy Optimization-Lagrangian (PPO-Lagrangian) agent jointly selects one of 12 codec/communication profiles and one of nine nonnegative transmit-power levels. The policy is trained with explicit limits on decoded-frame loss, mean latency, queue overload, and interruptions longer than 500 ms. Evaluation uses five training seeds, five independent evaluation seeds, and five held-out route profiles. A QARC-based real-time rate-control baseline is reimplemented with its temporal state, quality-prediction input, bitrate-only action, actor--critic structure, and the same interaction budget. Across three dynamic routes, PPO-Lagrangian improves constraint compliance from 57.3\% to 82.7\% and reduces interruptions from 4.15 to 1.93 per 180 s relative to unconstrained PPO. QARC-DECT adopts a more conservative operating point: it reduces interruptions further to 1.28 and reaches 93.3\% compliance, but PPO-Lagrangian provides 1.35 dB higher PSNR-Y. This quality gain adds 33.1 ms of mean latency and increases RF output energy from 10.9 to 42.8 mJ/Mbit. These results expose a measurable quality--continuity--energy frontier and establish the need for subsequent over-the-air validation.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Constrained reinforcement learning, DECT NR+, embedded video, H.264/AVC, PPO-Lagrangian, QARC, wireless video.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\label{sec:introduction}
+
+Wireless video supports inspection, temporary monitoring, low-speed mobile robotics, and aerial observation in locations where infrastructure may be unavailable or undesirable. Wi-Fi and cellular systems provide mature multimedia stacks, but Wi-Fi commonly relies on an access point or peer-to-peer provisioning and shares unlicensed spectrum, whereas cellular operation depends on operator coverage and subscription-managed infrastructure. DECT New Radio Plus (DECT NR+), standardized as DECT-2020 New Radio, offers private, self-hosted, infrastructure-independent communication with direct local links and decentralized topologies~\cite{etsi2026dectnr,kovalchukov2022dectnr,perezguirao2022essentials}.
+
+Embedded H.264/AVC communication over DECT NR+ is not governed by radio throughput alone. Encoded picture sizes vary with scene complexity and prediction structure. A large Instantaneous Decoder Refresh (IDR) picture can create a short burst across the encoder output, Serial Peripheral Interface (SPI), radio-submission queue, receiver queue, and Universal Asynchronous Receiver/Transmitter (UART), even when the long-term bitrate is moderate. Losses also have stateful consequences: incomplete Network Abstraction Layer (NAL) units must be discarded, and predictive pictures may remain undecodable until the next valid IDR picture. Consequently, the controller must coordinate compression, aggregation, freshness, decoder recovery, and radio reliability.
+
+This setting differs from conventional adaptive bitrate (ABR) streaming. HTTP-based ABR selects among pre-encoded chunks and primarily manages playback quality, buffer occupancy, quality variation, and rebuffering~\cite{mao2017pensieve,huang2019comyco}. Real-time rate control operates closer to the encoder; QARC, for example, uses predicted perceptual quality and recent network observations to choose the next sending bitrate~\cite{huang2018qarc}. An embedded DECT NR+ chain introduces additional decisions that a bitrate-only controller does not represent: target frame rate, group-of-pictures (GOP) length, application-record aggregation, freshness-oriented dropping, decoder-state recovery, and radio power. These decisions also create explicit operating limits. A high-quality action is inadmissible if it causes persistent queue growth, stale output, or a prolonged loss of decodability.
+
+Reinforcement learning (RL) is meaningful in this problem only if a policy is actually trained and evaluated. We therefore formulate the adaptive chain as a constrained Markov decision process (CMDP) and solve it with PPO-Lagrangian. The policy observes distance, scene complexity, recent link and video behavior, queue pressure, decoder state, and previous actions. It jointly selects a predefined H.264/communication profile and DECT NR+ transmit power. A feasibility-screening stage precedes learning: a 69,120-episode campaign evaluates the cross-product of video configurations, distance, MCS, power, scene class, and repetition. Because MCS 0--3 fail the dynamic end-to-end criteria even at high link margin, the learned controller operates with MCS 4 and focuses its exploration on codec/communication profiles and power levels that can produce decodable video.
+
+The comparison with QARC is designed to be useful without implying equivalence between different communication stacks. We reproduce QARC's seven-channel, five-interval temporal state, quality-prediction input, five-level bitrate action, two-layer convolutional actor--critic architecture, and quality/rate/delay/smoothness reward using the public implementation as a reference~\cite{huang2018qarc,qarc2018code}. The candidate bitrates are scaled to the embedded encoder, and the radio configuration and non-rate codec parameters remain fixed. The proposed policy and QARC-DECT receive the same number of environment interactions and are evaluated on identical held-out routes and random seeds.
+
+The main contributions are as follows:
+\begin{itemize}
+\item A sequential CMDP for embedded H.264-over-DECT NR+ communication that represents NAL completeness, decoder synchronization, fixed-size application records, bounded queues, radio power, and RF output energy.
+\item A feasibility-driven reduction of the radio action space based on 69,120 standards-parameterized episodes, showing why radio robustness and end-to-end video feasibility are not interchangeable.
+\item A trained PPO-Lagrangian controller that jointly adapts codec/communication profiles and transmit power under explicit loss, latency, queue, and continuity constraints.
+\item An equal-budget comparison against unconstrained PPO, a fixed operating point, and a QARC-DECT reimplementation over five training seeds and held-out static, mobile, and stress routes, including paired confidence intervals and the resulting quality--continuity--energy trade-off.
+\item A reproducible implementation that records environment assumptions, training configurations, checkpoints, per-step outputs, episode summaries, and paper figures.
+\end{itemize}
+
+The remainder of this paper is organized as follows. Section~\ref{sec:related} reviews DECT NR+ media, constrained H.264 communication, adaptive video, and safe RL. Section~\ref{sec:system} describes the embedded chain and feasibility campaign. Section~\ref{sec:cmdp} formulates the CMDP and PPO-Lagrangian solver. Section~\ref{sec:method} presents the training and comparison protocol. Section~\ref{sec:results} reports the results and limitations. Section~\ref{sec:conclusion} concludes the paper.
+
+\section{Related Work}
+\label{sec:related}
+
+The proposed controller lies at the intersection of private wireless communication, error-sensitive video coding, real-time rate adaptation, and constrained RL. This section groups prior work by the capability relevant to the control problem: establishing the DECT NR+ service envelope, preserving decodability in constrained H.264 delivery, learning quality-aware video actions, and enforcing explicit operating limits.
+
+\subsection{DECT NR+ and Time-Sensitive Media}
+
+DECT NR+ is a non-cellular 5G radio technology for local private networks, massive machine-type communication, and low-latency applications~\cite{itur2026m2150,kovalchukov2022dectnr}. Existing studies have characterized reliability, latency, coexistence, industrial propagation, multi-hop operation, and implementation behavior on nRF91-series hardware~\cite{penner2021urllc,samuylov2023coexistence,wassmann2024industrial,asif2025multihop,haque2025distance,graf2026expect}. Their principal strength is radio-level characterization; decoded-video dependencies and local embedded bottlenecks are generally outside their scope.
+
+Media studies have focused primarily on professional audio, where periodic traffic and strict timing make DECT NR+ attractive~\cite{duerre2024liveaudio,poets2025networkedaudio}. The MERCI project also demonstrated HEVC-based 1080p60 video using professional encoding and decoding equipment~\cite{outters2025merci}. These results establish media feasibility at a different design point from a compact H.264 endpoint whose encoder, SPI records, queues, radio submissions, UART output, and recovery logic all influence performance.
+
+\subsection{H.264 over Constrained Communication Chains}
+
+H.264/AVC achieves high compression through spatial and temporal prediction~\cite{wiegand2003overview,itu2024h264}. Its NAL syntax supports different delivery mechanisms, but losses in reference pictures can propagate until an intra-coded recovery point is available~\cite{stockhammer2003wireless,kumar2006error}. RTP defines standardized aggregation and fragmentation over IP~\cite{wenger2011rfc6184}; other work considers low-rate IEEE 802.15.4, mesh, and low-power IP environments~\cite{garciasanchez2011crosslayer,garciasanchez2016feasibility,ghotbou2021vecoap}.
+
+These approaches demonstrate the value of codec-aware delivery, but they assume protocol and interface structures that differ from the non-IP SPI--DECT NR+--UART chain considered here. The relevant controller must reason about fixed 64-byte SPI records, DECT NR+ application-unit aggregation, finite queues, incomplete NAL rejection, retained parameter sets, and IDR-gated recovery. It must also distinguish a radio loss from a picture that arrives too late to be useful.
+
+\subsection{Learning-Based Video Adaptation and QARC}
+
+Pensieve applies RL to chunk-based ABR selection, while Comyco uses imitation learning and quality-aware features~\cite{mao2017pensieve,huang2019comyco}. Oboe instead tunes ABR parameters to observed network conditions~\cite{akhtar2018oboe}. These methods address client playback and pre-encoded representations rather than a live embedded encoder.
+
+QARC is more closely related because it controls real-time sending rate. It predicts the quality attainable at five candidate rates and combines this vector with histories of sending rate, receive rate, delay gradient, loss, and frequency-domain receive-rate features. An A3C-style actor--critic then selects the next bitrate to optimize quality, delay, sending rate, and smoothness~\cite{huang2018qarc}. QARC does not explicitly control GOP structure, record aggregation, decoder recovery, or radio power, and it does not impose separate feasibility constraints. The QARC-DECT baseline in this paper preserves QARC's control scope and state organization while scaling its rates and quality predictor to the embedded testbed.
+
+Large-scale deployment studies warn that learned streaming policies can underperform simpler methods when training environments fail to reproduce real operating tails~\cite{yan2020learning}. We address only part of this risk by using held-out routes, independent seeds, and an explicit limitations section. Hardware deployment remains necessary before claiming field gains.
+
+\subsection{Constrained Reinforcement Learning}
+
+CMDPs formalize reward maximization subject to expected cumulative costs~\cite{altman1999cmdp}. Constrained Policy Optimization provides trust-region updates with approximate constraint guarantees~\cite{achiam2017cpo}; Reward Constrained Policy Optimization uses Lagrangian penalties across multiple timescales~\cite{tessler2019rcpo}; and PID-Lagrangian updates improve multiplier responsiveness~\cite{stooke2020pid}. PPO provides a simpler clipped policy-gradient objective that supports multiple minibatch updates per rollout~\cite{schulman2017ppo}.
+
+PPO-Lagrangian combines PPO's clipped surrogate with learned multipliers for the CMDP costs. It is appropriate here because occasional loss, latency, and continuity violations should not be hidden inside an arbitrarily weighted scalar quality score. Unlike prior video adaptation work, the proposed formulation treats decodability and bounded embedded resources as constraints and uses power and cross-layer profiles as actions.
+
+\section{Embedded Chain and Feasibility Study}
+\label{sec:system}
+
+\subsection{Video Communication Architecture}
+
+Fig.~\ref{fig:architecture} shows the physical communication chain and its mapping to the learning loop. On the mobile endpoint, an OV2710 sensor feeds an ESP32-P4 device that performs image processing and hardware H.264 encoding at 1008$\times$576 pixels. The encoder emits NAL units. Each NAL unit is split into H264D records: fixed 64-byte SPI transactions with 54 payload bytes and sequence, type, length, and cyclic-redundancy-check fields. Up to $A_t$ H264D records are aggregated into one H4DX application unit before submission to the nRF9151 radio.
+
+The mobile radio acts as the DECT NR+ Fixed Termination (FT), and the receiver acts as the Portable Termination (PT). FT and PT are logical connection roles; they do not imply that an endpoint is physically fixed or portable. The ground endpoint deaggregates H4DX units, validates H264D records, reconstructs complete NAL units, and serializes an Annex B byte stream through a 921600-baud UART for host-side decoding. Incomplete NAL units are discarded. Sequence and picture parameter sets are retained, and predictive output resumes only after a complete IDR picture restores decoder synchronization.
+
+\begin{figure*}[!t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\footnotesize,
+  block/.style={draw, rounded corners=2pt, align=center, minimum height=1.25cm, minimum width=2.15cm, line width=0.7pt},
+  source/.style={block, draw=sourceblue, fill=sourceblue!7},
+  radio/.style={block, draw=radiogreen, fill=radiogreen!8},
+  receiver/.style={block, draw=receiverorange, fill=receiverorange!8},
+  policy/.style={block, draw=policyviolet, fill=policyviolet!7},
+  flow/.style={-Latex, line width=0.9pt},
+  feedback/.style={-Latex, dashed, line width=0.9pt, draw=policyviolet}
+]
+\node[source] (camera) at (0,3.2) {OV2710 camera\\$\downarrow$\\ESP32-P4 H.264 encoder};
+\node[source] (records) at (3.0,3.2) {NAL fragmentation\\H264D records\\64 B / 54 B payload};
+\node[radio] (tx) at (6.0,3.2) {H4DX aggregation\\nRF9151 FT\\MCS 4, controlled power};
+\node[radio] (link) at (9.0,3.2) {Direct DECT NR+ link\\1893.888 MHz\\free-space service model};
+\node[receiver] (rx) at (12.0,3.2) {nRF9151 PT\\deaggregation and CRC\\NAL reconstruction};
+\node[receiver] (host) at (15.0,3.2) {UART output\\host decoding\\quality and continuity};
+\draw[flow] (camera) -- (records);
+\draw[flow] (records) -- (tx);
+\draw[flow] (tx) -- (link);
+\draw[flow] (link) -- (rx);
+\draw[flow] (rx) -- (host);
+
+\node[policy, minimum width=5.5cm, minimum height=0.95cm] (interface) at (8.0,1.75) {Environment interface\\observations: link, queues, decoder, quality; actions: profile and RF power};
+\node[policy, minimum width=3.25cm] (state) at (3.0,-0.1) {State $s_t$\\distance, scene, SNR, queues,\\loss, latency, decoder state};
+\node[policy, minimum width=3.25cm] (agent) at (8.0,-0.1) {PPO-Lagrangian policy $\pi_\theta$\\reward critic, four cost critics,\\dual multipliers $\vect{\lambda}$};
+\node[policy, minimum width=3.25cm] (action) at (13.0,-0.1) {Action $a_t$\\12 codec/communication profiles\\$\times$ 9 power levels};
+\draw[flow, draw=policyviolet] (state) -- (agent);
+\draw[flow, draw=policyviolet] (agent) -- (action);
+\draw[feedback] (link.south west) -- node[left]{observations} (interface.north west);
+\draw[feedback] (interface.north east) -- node[right]{configuration} (link.south east);
+\draw[flow, draw=policyviolet] (interface.south west) -- node[left]{state update} (state.north east);
+\draw[flow, draw=policyviolet] (action.north west) -- node[right]{selected action} (interface.south east);
+\node[draw=black!35, rounded corners=3pt, fit=(camera)(records)(tx)(link)(rx)(host), inner sep=7pt, label={[font=\sffamily\bfseries\footnotesize]above:EMBEDDED H.264-OVER-DECT NR+ COMMUNICATION CHAIN}] {};
+\node[draw=policyviolet!60, rounded corners=3pt, fit=(interface)(state)(agent)(action), inner sep=7pt, label={[font=\sffamily\bfseries\footnotesize,text=policyviolet]below:CONSTRAINED LEARNING LOOP (1-s DECISION EPOCH)}] {};
+\end{tikzpicture}
+}
+\caption{Embedded H.264-over-DECT NR+ communication chain and constrained learning loop. H264D and H4DX are application-layer data formats, not OSI transport protocols. The feasibility study fixes MCS 4 for adaptive dynamic operation; the learned policy controls the complete codec/communication profile and transmit power.}
+\label{fig:architecture}
+\end{figure*}
+
+\subsection{Standards-Parameterized Radio Model}
+
+The centre frequency is 1893.888 MHz and the bandwidth is 1.728 MHz. For distance $d$ in km and frequency $f$ in MHz, free-space loss follows Recommendation ITU-R P.525-5~\cite{itur2024p525}:
+\begin{equation}
+L_{\mathrm{FS}}(d,f)=32.4+20\log_{10}f+20\log_{10}d.
+\label{eq:fspl}
+\end{equation}
+Both antenna gains are 0 dBi. Receiver noise is
+\begin{equation}
+N=-174+10\log_{10}(1.728\times10^6)+7\quad\mathrm{dBm},
+\label{eq:noise}
+\end{equation}
+where 7 dB is the assumed receiver noise figure. MCS indices 0--4 use BPSK, QPSK, or 16-QAM and code rates from $1/2$ to $3/4$ according to ETSI TS 103 636-3~\cite{etsi2026dectnrphy}. The application payload limit is anchored at 700 bytes for MCS 4 and scaled with spectral efficiency under a fixed scheduled-resource budget. This scaling is a model assumption because the prototype logs do not expose the complete physical-resource map.
+
+For instantaneous SNR $\gamma$ and MCS $m$, fragment block-error rate is
+\begin{equation}
+p_b(\gamma,m)=p_0+(1-p_0)\left[1+\exp\left(\frac{\gamma-\theta_m}{1.35}\right)\right]^{-1},
+\label{eq:bler}
+\end{equation}
+where $p_0=10^{-6}$ and $\theta_m\in\{-2.5,0.5,3.5,6.5,9.5\}$ dB. Consecutive application submissions are separated by 2.1 ms. The video model includes H264D fragmentation, H4DX aggregation, UART serialization, queue limits, freshness dropping, and IDR-gated decoder recovery.
+
+\subsection{Feasibility Campaign and Action Screening}
+
+The initial campaign contains
+\begin{equation}
+16\times9\times5\times16\times2\times3=69{,}120
+\label{eq:campaign}
+\end{equation}
+60-s episodes: 16 video configurations, distances of 5, 10, 20, 50, 100, 200, 500, 750, and 1000 m, MCS 0--4, all 16 signalled power levels from $-40$ to 23 dBm, static and dynamic scenes, and three repetitions. A point is operational when decoded-frame loss is at most 5\%, mean latency is at most 600 ms, and no more than one interruption longer than 500 ms occurs per 60 s.
+
+Fig.~\ref{fig:screening} summarizes the dynamic reference profile. MCS 0--3 fail at least one application criterion even with large radio margin because their smaller payload limits create excessive segmentation and local-interface pressure. MCS 4 reaches 500 m at 10 dBm, 750 m at 13 dBm, and the 1-km campaign boundary from 16 dBm. At 1 km, increasing power from 10 to 16 dBm reduces decoded-frame loss from 8.4\% to 0.8\% and raises decoded frame rate from 7.42 to 8.03 frames/s. Increasing power beyond 16 dBm leaves the decoded metrics nearly unchanged while RF output energy rises from 20.60 to 103.27 mJ/Mbit at 23 dBm.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{campaign_feasibility_screening.pdf}
+\caption{Feasibility screening from the 69,120-episode campaign. Left: maximum dynamic-scene operational distance for the reference video profile. MCS 0--3 do not satisfy the joint application criteria. Right: decoded-frame loss and RF output energy for MCS 4 at 1 km; the dotted line marks the 5\% loss limit.}
+\label{fig:screening}
+\end{figure*}
+
+The screening stage therefore fixes MCS 4 for the learned controller. This is not a claim that MCS 4 is universally optimal; it is the feasible MCS for the modeled dynamic H.264 chain under the stated resource allocation. The action retains nine nonnegative power levels and the 12 codec/communication profiles in Table~\ref{tab:profiles}.
+
+\begin{table}[!t]
+\centering
+\caption{Codec/communication profiles available to PPO-Lagrangian.}
+\label{tab:profiles}
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\begin{tabular}{crrrrl}
+\toprule
+ID & $R$ & $F$ & $G$ & $A$ & Recovery/drop mode \\
+ & (kbit/s) & (frame/s) & & & \\
+\midrule
+C0  & 200 & 10 & 3  & 10 & IDR-gated \\
+C1  & 150 & 10 & 3  & 10 & IDR-gated \\
+C2  & 300 & 10 & 3  & 10 & IDR-gated \\
+C3  & 200 & 6  & 3  & 10 & IDR-gated \\
+C4  & 200 & 8  & 3  & 10 & IDR-gated \\
+C5  & 200 & 10 & 6  & 10 & IDR-gated \\
+C6  & 200 & 10 & 10 & 10 & IDR-gated \\
+C7  & 200 & 10 & 3  & 4  & IDR-gated \\
+C8  & 200 & 10 & 3  & 6  & IDR-gated \\
+C9  & 200 & 10 & 3  & 10 & Retain \\
+C10 & 200 & 10 & 3  & 10 & Drop old \\
+C11 & 300 & 10 & 10 & 4  & Drop old \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{CMDP and PPO-Lagrangian Solution}
+\label{sec:cmdp}
+
+\subsection{State and Action}
+
+The decision interval is $\Delta=1$ s. The normalized state is
+\begin{equation}
+\begin{split}
+s_t=(&d_t,z_t,\gamma_t,h_t,q_t,\ell_t,L_t,Q_t,F_t^{d},B_t^{g},B_t^{d},\\
+&E_t,\nabla L_t,g_t,a_{t-1},b_t^{\mathrm{tx}},b_t^{\mathrm{out}}).
+\end{split}
+\label{eq:state}
+\end{equation}
+where $d_t$ is distance, $z_t$ is scene complexity, $\gamma_t$ is recent SNR, $h_t$ is decoder synchronization, $q_t$ is maximum normalized queue pressure, $\ell_t$ is decoded-frame loss, $L_t$ is mean latency, $Q_t$ is PSNR-Y, $F_t^{d}$ is decoded frame rate, $B_t^{g}$ and $B_t^{d}$ are generated and delivered rates, $E_t$ is RF output energy per delivered Mbit, $\nabla L_t$ is the delay gradient, $g_t$ indicates a continuity gap, $a_{t-1}$ is the previous action, and $b_t^{\mathrm{tx}}$ and $b_t^{\mathrm{out}}$ are residual transmitter and output backlogs.
+
+After MCS screening, the action is
+\begin{equation}
+\begin{split}
+a_t&=(u_t,P_t),\qquad u_t\in\{\mathrm{C0},\ldots,\mathrm{C11}\},\\
+P_t&\in\{0,4,7,10,13,16,19,21,23\}\ \mathrm{dBm}.
+\end{split}
+\label{eq:action}
+\end{equation}
+Each $u_t$ jointly specifies target bitrate $R_t$, frame rate $F_t$, GOP length $G_t$, H4DX aggregation $A_t$, and recovery/drop mode $D_t$.
+
+\subsection{Queue and Decoder Dynamics}
+
+For encoded picture size $X_i$ and H264D payload $P_{\mathrm{rec}}=54$ bytes, the required record count is
+\begin{equation}
+N_i^{\mathrm{rec}}=\left\lceil\frac{X_i}{P_{\mathrm{rec}}}\right\rceil.
+\label{eq:records}
+\end{equation}
+Records are grouped according to $A_t$ and split again if the H4DX unit exceeds the MCS-4 application payload. Radio and UART completion times are maintained across decision epochs, so an action can create backlog that affects later states.
+
+The decoder state $h_i\in\{0,1\}$ evolves as
+\begin{equation}
+h_{i+1}=\begin{cases}
+1, & \text{complete IDR and parameter sets arrive},\\
+0, & \text{reference data are lost or discarded},\\
+h_i, & \text{otherwise}.
+\end{cases}
+\label{eq:decoder}
+\end{equation}
+A predictive picture contributes to delivered quality only when its NAL units are complete and $h_i=1$. RF output energy includes submissions actually sent:
+\begin{equation}
+E_t^{\mathrm{RF}}=10^{P_t/10}T_t^{\mathrm{air}}\quad\mathrm{mJ},
+\label{eq:energy}
+\end{equation}
+where $P_t$ is in dBm, the corresponding power is in mW, and $T_t^{\mathrm{air}}$ is submission airtime. Circuit, encoder, and platform energy are outside this metric.
+
+\subsection{Reward and Constraints}
+
+The reward favors decoded quality, frame delivery, and freshness while weakly penalizing RF energy and excessive switching:
+\begin{equation}
+r_t=1.40\widetilde{Q}_t+0.80\widetilde{F}_t+0.40e^{-L_t/600}-0.10\widetilde{E}_t-0.025N_t^{\mathrm{sw}},
+\label{eq:reward}
+\end{equation}
+where $\widetilde{Q}_t$, $\widetilde{F}_t$, and $\widetilde{E}_t$ are normalized PSNR-Y, decoded frame rate, and logarithmic RF energy, and $N_t^{\mathrm{sw}}$ is the number of action components that change.
+
+Four per-step costs and budgets are used:
+\begin{align}
+c_t^{\ell}&=\ell_t, & d_{\ell}&=0.05,\\
+c_t^{L}&=\min(L_t/600,2), & d_L&=1,\\
+c_t^{q}&=\frac{1}{N_t}\sum_{i=1}^{N_t}\ind[q_{t,i}>1], & d_q&=0.02,\\
+c_t^{g}&=\min(1,g_t), & d_g&=1/60.
+\label{eq:costs}
+\end{align}
+where $q_{t,i}$ is the maximum of the normalized H264D, H4DX, and UART queue occupancies when picture $i$ is processed, and $N_t$ is the number of encoded pictures in epoch $t$. The continuity budget permits, on average, three epochs containing a gap in a 180-s episode. The finite-horizon CMDP maximizes discounted reward subject to average per-epoch costs:
+\begin{align}
+\max_{\pi_\theta}\quad &J_R(\pi_\theta)=\mathbb{E}\!\left[\sum_{t=0}^{T-1}\gamma^t r_t\right],\\
+\mathrm{s.t.}\quad &\overline{J}_{C_j}(\pi_\theta)=\mathbb{E}\!\left[\frac{1}{T}\sum_{t=0}^{T-1}c_t^j\right]\le d_j,\quad j\in\{\ell,L,q,g\}.
+\label{eq:cmdp}
+\end{align}
+
+\subsection{PPO-Lagrangian Update}
+
+The actor has two categorical heads, one for the 12 profiles and one for the nine powers. Separate critics estimate reward return and the four cost returns. With probability ratio $\rho_t(\theta)=\pi_\theta(a_t|s_t)/\pi_{\theta_{\mathrm{old}}}(a_t|s_t)$, the Lagrangian advantage is
+\begin{equation}
+\widehat{A}_t^{\lambda}=\widehat{A}_t^R-\sum_j\lambda_j\widehat{A}_t^{C_j}.
+\label{eq:lag_advantage}
+\end{equation}
+The actor maximizes PPO's clipped surrogate~\cite{schulman2017ppo}:
+\begin{equation}
+\mathcal{L}^{\mathrm{CLIP}}(\theta)=\mathbb{E}_t\!\left[\min\!\left(\rho_t\widehat{A}_t^{\lambda},\mathrm{clip}(\rho_t,1-\epsilon,1+\epsilon)\widehat{A}_t^{\lambda}\right)\right].
+\label{eq:ppo}
+\end{equation}
+The cost critics use the same discounted-return estimator as the reward critic to construct the policy gradient. After each rollout, projected dual ascent uses the empirical mean per-step cost and updates each multiplier:
+\begin{equation}
+\lambda_j\leftarrow\left[\lambda_j+\eta_{\lambda}(\overline{c}_j-d_j)\right]_0^{\lambda_{\max}}.
+\label{eq:dual}
+\end{equation}
+This update increases the penalty only for violated budgets. All five trained policies finish with a nonzero continuity multiplier, between 2.08 and 3.02; the other multipliers return to zero after their costs remain within budget.
+
+\section{Experimental Methodology}
+\label{sec:method}
+
+\subsection{Sequential Environment and Evidence Status}
+
+The free-space campaign and RL episodes are generated by a deterministic, version-controlled software testbed with seeded stochastic picture sizes and, during RL training and testing, correlated SNR perturbations around the free-space mean. The model is anchored to the embedded chain's measured record sizes, 700-byte MCS-4 application limit, 2.1-ms request pacing, 921600-baud UART, fixed capture/encode and decode/display delays, queue capacities, and static/dynamic bitrate and PSNR-Y operating points. The resulting episodes are model-generated observations, not over-the-air measurements. The purpose is to solve and compare policies reproducibly before firmware deployment; field validation is discussed in Section~\ref{subsec:limitations}.
+
+Distance changes every epoch according to one of several route processes. Training uses bounded random distance targets between 5 m and 1 km, smoothed transitions, and a Markov scene-complexity process. The SNR process includes 2-dB correlated shadowing and 0.9-dB fast variation to prevent overfitting to a deterministic link boundary. The five held-out evaluation routes are: static-near at 100 m, static-far at 1 km, an outbound dynamic route from 50 m to 1 km, a dynamic 100-m--1-km--100-m round trip, and a six-segment stress route that changes distance and complexity abruptly.
+
+\subsection{Training Protocol}
+
+PPO-Lagrangian and unconstrained PPO use the same actor and critic architecture. Each actor and critic has two 128-unit tanh layers. Training uses eight environments, 256 steps per rollout, 320 updates, five seeds, and thus 655,360 interactions per seed. Generalized advantage estimation uses $\gamma=0.99$ and $\lambda=0.95$. The PPO clip ratio is 0.2; actor and critic learning rates are $3\times10^{-4}$ and $10^{-3}$; eight minibatch epochs and minibatches of 256 are used. The dual learning rate is 0.5 and multipliers are clipped at 25.
+
+Each learned method is evaluated deterministically with five independent seeds on all five 180-s routes. Consequently, PPO-Lagrangian and PPO each produce 125 held-out episodes. The principal dynamic comparison aggregates the three mobile/stress routes, yielding 75 episodes per learned method. Episode-level 95\% confidence intervals use paired bootstrap resampling with 10,000 replicates when comparing PPO-Lagrangian and QARC-DECT.
+
+\subsection{Baselines and QARC Adaptation}
+
+The fixed baseline uses C0, MCS 4, and 13 dBm. Unconstrained PPO uses the proposed state, action space, architecture, and reward but fixes all multipliers to zero.
+
+QARC-DECT is a PyTorch reimplementation, not an execution of the original TensorFlow/TFLearn binary. It follows the published and public-code structure: a 1-s slot, seven state channels, a five-slot history, two 64-filter two-dimensional convolutional layers with $3\times3$ kernels and global average pooling, five bitrate actions, and actor--critic learning~\cite{huang2018qarc,qarc2018code}. The five rates are scaled from QARC's 300--1400 kbit/s range to $\{120,150,200,250,300\}$ kbit/s. The seventh state channel contains the predicted normalized PSNR-Y for these rates. Frame rate, GOP, aggregation, recovery, MCS 4, and 13 dBm remain fixed. The reward preserves QARC's normalized quality, sending-rate, latency, delay-gradient, and quality-smoothness terms. Actor and critic learning rates remain $10^{-4}$ and $10^{-3}$, and the entropy coefficient is 0.3 as in the public actor. Eight synchronous workers train for 4096 20-step updates, exactly 655,360 interactions per seed.
+
+\begin{table*}[!t]
+\centering
+\caption{Scope of the proposed controller and QARC-DECT baseline.}
+\label{tab:qarc_scope}
+\small
+\begin{tabularx}{\textwidth}{lYY}
+\toprule
+Aspect & QARC-DECT & PPO-Lagrangian \\
+\midrule
+State & Histories of sending/receive rate, delay gradient, loss, FFT receive-rate features, and predicted quality & Distance, scene complexity, SNR, decoder state, queue pressure, loss, latency, quality, rates, energy, backlog, and previous action \\
+Action & Five target bitrates; other codec and radio parameters fixed & 12 joint codec/communication profiles and nine transmit-power levels; MCS 4 retained after screening \\
+Learning & Synchronous QARC-style actor--critic & Clipped PPO with one reward critic, four cost critics, and dual ascent \\
+Objective & Quality, rate, latency, delay gradient, and quality smoothness in one scalar reward & Quality, delivery, freshness, energy, and switching reward plus explicit loss, latency, queue, and continuity constraints \\
+Training budget & 655,360 interactions per seed & 655,360 interactions per seed \\
+Interpretation & Faithful adaptation of the published control scope; not the original deployment environment & Proposed cross-layer controller for the DECT NR+ model \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\section{Results and Discussion}
+\label{sec:results}
+
+\subsection{Training Behavior}
+
+Fig.~\ref{fig:training} averages training curves over five seeds. PPO-Lagrangian reaches a higher mean environment reward than unconstrained PPO despite optimizing additional costs. Frame-loss and continuity costs fall sharply during the first 100 updates. Normalized latency remains below its budget of one, and queue overload remains close to zero. Continuity is the only cost with a nonzero final multiplier, confirming that decoder-state recovery and long gaps, rather than mean latency or queue capacity alone, govern the constrained solution.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{training_convergence.pdf}
+\caption{Training curves over five seeds. Lines show ten-update moving means; shaded areas are 95\% confidence intervals. Cost curves are means over PPO-Lagrangian seeds.}
+\label{fig:training}
+\end{figure*}
+
+\subsection{Held-Out Dynamic Routes}
+
+Table~\ref{tab:main_results} and Fig.~\ref{fig:aggregate} aggregate the outbound, round-trip, and step-stress routes. Across these routes and all five training seeds, QARC-DECT selects 120 kbit/s in 88.2\% of decision epochs and 150 kbit/s in the remaining 11.8\%; it never selects a higher rate. This conservative distribution is a learned outcome rather than an imposed evaluation setting.
+
+PPO-Lagrangian delivers 34.33 dB, compared with 32.98 dB for QARC-DECT. The paired difference is 1.351 dB (95\% bootstrap confidence interval: 1.314--1.389 dB). The fixed 200-kbit/s baseline reaches 34.20 dB but satisfies all constraints in only 73.3\% of episodes; PPO-Lagrangian raises this rate to 82.7\% and reduces interruptions from 2.73 to 1.93 per 180 s. These matched-quality results show the benefit of adapting the cross-layer profile and power rather than holding them at C0 and 13 dBm.
+
+QARC-DECT occupies a different point on the trade-off surface. Relative to this conservative rate controller, PPO-Lagrangian reduces decoded frame rate by 0.148 frame/s (95\% CI: $-0.181$ to $-0.116$), increases frame loss by 0.78 percentage points (95\% CI: 0.60--0.98), and adds 33.1 ms of mean latency (95\% CI: 31.6--34.7 ms). Interruptions increase by 0.65 per episode (95\% CI: 0.17--1.15), while RF output energy rises by 31.8 mJ/Mbit (95\% CI: 27.8--36.2 mJ/Mbit). QARC-DECT consequently reaches 93.3\% constraint compliance, 10.7 percentage points above PPO-Lagrangian. The proposed policy should therefore be interpreted as a higher-quality cross-layer operating point, not as universally superior.
+
+\input{../results/main_results_table.tex}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{dynamic_aggregate_comparison.pdf}
+\caption{Mean performance over the three held-out dynamic routes. PPO-Lagrangian improves quality, continuity, and joint feasibility relative to unconstrained PPO. QARC-DECT selects a lower-quality, lower-loss, and lower-energy operating point.}
+\label{fig:aggregate}
+\end{figure*}
+
+Unconstrained PPO obtains the highest PSNR-Y, 34.45 dB, but doubles frame loss relative to QARC-DECT, increases interruptions to 4.15, and satisfies all constraints in only 57.3\% of dynamic episodes. The comparison isolates the effect of the Lagrangian costs: a flexible action space alone does not reliably preserve decodability.
+
+\subsection{Policy Response Along an Outbound Route}
+
+Fig.~\ref{fig:trace} shows one representative held-out outbound route. The fixed controller remains at 200 kbit/s and 13 dBm, whereas QARC-DECT alternates between 120 and 150 kbit/s while retaining the same radio power. PPO-Lagrangian initially reduces power at short distance and then raises it as the endpoint moves away. In this seed, the policy also increases target bitrate to 300 kbit/s late in the route. Short frame-loss spikes occur near difficult transitions, but the constrained policy uses higher power to limit their effect on continuity. The late rate increase explains part of its higher latency and energy and illustrates why reporting only averaged quality would hide an important operating trade-off.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{outbound_trace.pdf}
+\caption{Representative 180-s outbound dynamic route. The dashed gray curve is distance. Dotted red lines mark the 600-ms latency and 5\% per-epoch loss reference levels.}
+\label{fig:trace}
+\end{figure*}
+
+\subsection{Interpretation of the QARC Comparison}
+
+The comparison supports two conclusions. First, QARC's quality-aware bitrate selection is well matched to its original goal: with non-rate variables and radio power fixed, the learned policy sacrifices quality to reduce loss, delay, and interruptions. Second, the broader DECT NR+ action space exposes operating points outside bitrate-only control. PPO-Lagrangian uses power and profiles that change GOP, aggregation, frame rate, and recovery behavior to recover 1.35 dB of PSNR-Y while remaining within the prescribed mean budgets. The result does not imply that the original QARC implementation performs poorly in its intended IP streaming environment.
+
+The comparison is deliberately favorable to QARC-DECT in several respects: it receives a quality vector computed directly from the environment rather than from an imperfect image predictor, uses the same interaction budget, and is evaluated with deterministic actions. Conversely, its fixed 13-dBm radio setting prevents it from spending extra energy at long distance. The observed energy gap is therefore a real difference in control scope, not merely an algorithmic efficiency result.
+
+\subsection{Limitations and Required Hardware Validation}
+\label{subsec:limitations}
+
+The evidence remains bounded by the digital testbed. The free-space campaign excludes ground reflection, diffraction, airframe shadowing, antenna-orientation changes, polarization mismatch, Doppler, external interference, and regulatory duty-cycle effects. Training adds stochastic SNR variation, but that process is an assumption rather than a measured drone channel. The BLER thresholds, 7-dB noise figure, MCS-dependent payload scaling, encoder response outside the anchored operating point, and queue-service timing require hardware confirmation.
+
+The RF energy metric includes output energy during modeled submissions but excludes power-amplifier efficiency, radio electronics, ESP32-P4 encoding, memory, UART, and the host decoder. The fourfold energy difference must not be interpreted as a fourfold battery-energy difference. The controller has not yet been deployed on the ESP32-P4/nRF9151 chain, and inference time, memory use, telemetry synchronization, and runtime reconfiguration delay have not been measured.
+
+QARC-DECT preserves the published state and control logic but changes bitrate levels, quality prediction, and the environment; it is therefore a reimplementation for controlled comparison, not a reproduction of QARC's published numerical results. Finally, five training seeds and 75 paired dynamic episodes are sufficient to expose stable trends but not to establish performance across buildings, interference regimes, or different radio schedulers. The next validation should collect synchronized over-the-air traces at the selected actions, retrain or fine-tune the policy, and evaluate both quality and total platform energy on held-out flights.
+
+\FloatBarrier
+\section{Conclusions}
+\label{sec:conclusion}
+
+This paper trained and evaluated a constraint-aware RL controller for embedded H.264 video over DECT NR+. A 69,120-episode feasibility campaign first reduced the action space to MCS 4 and exposed the power-dependent operating envelope up to 1 km. PPO-Lagrangian then learned to select among 12 cross-layer video profiles and nine transmit-power levels while enforcing explicit loss, latency, queue, and continuity budgets.
+
+Across held-out dynamic routes, PPO-Lagrangian increased jointly feasible episodes from 57.3\% to 82.7\% and reduced interruptions longer than 500 ms from 4.15 to 1.93 relative to unconstrained PPO. QARC-DECT was more conservative: it achieved 93.3\% feasibility and 1.28 interruptions, but at 1.35 dB lower PSNR-Y. Relative to QARC-DECT, the proposed higher-quality operating point required 33.1 ms more mean latency and approximately four times the modeled RF output energy per delivered Mbit.
+
+The central result is therefore not that one policy dominates every metric. Explicit CMDP costs prevent the quality-seeking policy from reproducing unconstrained PPO's excessive losses and interruptions, while QARC-DECT demonstrates how bitrate-only control can obtain greater robustness by accepting markedly lower quality. Joint control of codec structure, aggregation, queues, recovery state, and radio power expands this quality--continuity--energy frontier. Hardware deployment is now the decisive next step: it must determine whether the modeled trade-offs survive real propagation, firmware timing, inference overhead, and total-energy accounting.
+
+\section*{Acknowledgment}
+
+This work was supported by grant PID2023-148214OB-C21, funded by MICIU/AEI/10.13039/501100011033 and by FEDER/the EU. This work was also supported by grants PCI2024-153485 and PDC2025-165710-C22, funded by MICIU/AEI/10.13039/501100011033 and by the European Union. Additionally, this research was funded by the PRIMA Programme under Grant Agreement No. 2431 (FUSION: Comprehensive and sustainable solution to minimize food loss and waste and promote food security in the Mediterranean region).
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

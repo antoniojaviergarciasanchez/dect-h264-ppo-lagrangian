@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.py[cod]
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.log
+paper/*.out
+paper/*.synctex.gz
+tmp/
+results/checkpoints/
+results/evaluation_steps.csv
+results/*seed7.csv
+results/*seed999.csv

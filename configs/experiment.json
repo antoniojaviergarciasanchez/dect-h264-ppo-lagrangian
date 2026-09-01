@@ -1,0 +1,41 @@
+{
+  "carrier_index": 1671,
+  "frequency_mhz": 1893.888,
+  "bandwidth_hz": 1728000,
+  "decision_interval_s": 1.0,
+  "episode_horizon": 180,
+  "training_updates": 320,
+  "rollout_steps": 256,
+  "parallel_environments": 8,
+  "evaluation_seeds": [1101, 1102, 1103, 1104, 1105],
+  "training_seeds": [101, 202, 303, 404, 505],
+  "constraint_budgets": {
+    "decoded_frame_loss": 0.05,
+    "normalized_mean_latency": 1.0,
+    "queue_overload": 0.02,
+    "continuity_gap": 0.0166666667
+  },
+  "ppo_lagrangian": {
+    "discount": 0.99,
+    "gae_lambda": 0.95,
+    "clip_ratio": 0.2,
+    "actor_learning_rate": 0.0003,
+    "critic_learning_rate": 0.001,
+    "dual_learning_rate": 0.5,
+    "entropy_coefficient": 0.01,
+    "value_coefficient": 0.5,
+    "update_epochs": 8,
+    "minibatch_size": 256,
+    "maximum_multiplier": 25.0
+  },
+  "qarc_adaptation": {
+    "bitrate_levels_kbps": [120, 150, 200, 250, 300],
+    "history_length": 5,
+    "parallel_agents": 8,
+    "actor_learning_rate": 0.0001,
+    "critic_learning_rate": 0.001,
+    "entropy_coefficient": 0.3,
+    "training_updates": 4096,
+    "n_step": 20
+  }
+}
