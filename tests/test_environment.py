@@ -7,7 +7,20 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from environment import DectH264Env, OBSERVATION_DIM, POWER_LEVELS_DBM
+from environment import (
+    DectH264Env,
+    OBSERVATION_DIM,
+    POWER_LEVELS_DBM,
+    SHIELDED_OBSERVATION_DIM,
+    SHIELDED_POWER_OFFSETS,
+    SHIELDED_VIDEO_PROFILES,
+)
+from budgeted_environment import (
+    BUDGETED_ACTIONS,
+    BUDGETED_OBSERVATION_DIM,
+    BudgetedDectH264Env,
+)
+from train_shielded import load_config
 
 
 class EnvironmentTests(unittest.TestCase):
@@ -39,6 +52,79 @@ class EnvironmentTests(unittest.TestCase):
         low = env_low.step((0, 4, 0))[4]
         high = env_high.step((0, 4, len(POWER_LEVELS_DBM) - 1))[4]
         self.assertGreater(high["mean_snr_db"], low["mean_snr_db"])
+
+    def test_shielded_state_and_action_mask(self):
+        env = DectH264Env(seed=12, route="final-burst-motion")
+        base = env.reset()
+        observation = env.shielded_observation(base)
+        mask = env.shielded_action_mask()
+        self.assertEqual(observation.shape, (SHIELDED_OBSERVATION_DIM,))
+        self.assertEqual(
+            mask.shape,
+            (len(SHIELDED_VIDEO_PROFILES) * len(SHIELDED_POWER_OFFSETS),),
+        )
+        self.assertTrue(mask.any())
+        action = int(np.flatnonzero(mask)[0])
+        next_observation, _, costs, _, metrics = env.step_shielded(action)
+        self.assertEqual(next_observation.shape, (SHIELDED_OBSERVATION_DIM,))
+        self.assertEqual(costs.shape, (4,))
+        self.assertEqual(metrics["shield_intervention"], 0)
+
+    def test_step_uses_the_policy_shield_mask(self):
+        env = DectH264Env(seed=14, route="final-outbound-oscillatory")
+        env.reset()
+        env._route_cache_t = env.t
+        env._route_cache_values = (300.0, 0.7)
+        mask = env.shielded_action_mask(
+            margin_db=11.5,
+            maximum_predicted_loss=0.0015,
+            maximum_predicted_latency_ms=470.0,
+            snr_guard_db=1.0,
+        )
+        boosted = [index for index in np.flatnonzero(mask) if index % 2 == 1]
+        self.assertTrue(boosted)
+        _, _, _, _, metrics = env.step_shielded(
+            boosted[0], margin_db=11.5, action_mask=mask
+        )
+        self.assertEqual(metrics["shield_action_index"], boosted[0])
+        self.assertEqual(metrics["shield_intervention"], 0)
+
+    def test_budgeted_plan_and_transition(self):
+        config = load_config()
+        settings = config["budgeted_dmprl"]
+        env = BudgetedDectH264Env(seed=16, route="final-burst-motion")
+        observation = env.budgeted_observation(env.reset())
+        mask, bias, forecasts = env.dynamic_plan(settings)
+        self.assertEqual(observation.shape, (BUDGETED_OBSERVATION_DIM,))
+        self.assertEqual(mask.shape, (len(BUDGETED_ACTIONS),))
+        self.assertEqual(bias.shape, (len(BUDGETED_ACTIONS),))
+        self.assertTrue(mask.any())
+        action = int(np.argmax(forecasts["planner_score"]))
+        next_observation, reward, costs, _, metrics = env.step_budgeted(
+            action, settings, mask
+        )
+        self.assertEqual(next_observation.shape, (BUDGETED_OBSERVATION_DIM,))
+        self.assertEqual(costs.shape, (4,))
+        self.assertTrue(math.isfinite(reward))
+        self.assertIn("remaining_loss_budget", metrics)
+
+    def test_force_idr_action_recovers_decoder(self):
+        settings = load_config()["budgeted_dmprl"]
+        env = BudgetedDectH264Env(seed=17, route="static-near")
+        env.reset()
+        env.decoder_synchronized = False
+        mask, _, _ = env.dynamic_plan(settings)
+        admitted = np.flatnonzero(mask)
+        self.assertTrue(all(BUDGETED_ACTIONS[i].force_idr for i in admitted))
+
+    def test_aggregation_respects_mcs_payload_limit(self):
+        for action in BUDGETED_ACTIONS:
+            profile = action.effective_profile()
+            unit_bytes = (
+                DectH264Env.h4dx_header_bytes
+                + profile.aggregation * DectH264Env.record_bytes
+            )
+            self.assertLessEqual(unit_bytes, DectH264Env._payload_limit(action.mcs))
 
 
 if __name__ == "__main__":

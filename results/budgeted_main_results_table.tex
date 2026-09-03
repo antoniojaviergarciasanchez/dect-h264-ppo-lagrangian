@@ -1,0 +1,18 @@
+\begin{table*}[!t]
+\centering
+\caption{Mean performance over 150 paired episodes on three strictly held-out routes.}
+\label{tab:main_results}
+\small
+\setlength{\tabcolsep}{4.1pt}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Method & PSNR-Y & Frame rate & Loss & Mean lat. & P95 lat. & Interrupt. & RF energy & Feasible \\
+ & (dB) & (frame/s) & (\%) & (ms) & (ms) & (/180 s) & (mJ/Mbit) & (\%) \\
+\midrule
+\textbf{Budget-aware MP-PPO} & 34.68 & 7.985 & 0.184 & 457.49 & 471.97 & 0.51 & 8.17 & 87.3 \\
+QARC-DECT & 34.34 & 7.977 & 0.292 & 454.65 & 468.12 & 0.99 & 7.45 & 54.0 \\
+Planner only & 34.72 & 7.980 & 0.255 & 458.04 & 472.39 & 0.73 & 7.87 & 76.7 \\
+PPO without planner & 34.93 & 7.967 & 0.322 & 465.49 & 487.14 & 0.80 & 10.82 & 16.7 \\
+\bottomrule
+\end{tabular}
+\end{table*}

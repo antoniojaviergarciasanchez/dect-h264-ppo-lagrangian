@@ -51,7 +51,32 @@ VIDEO_PROFILES: tuple[VideoProfile, ...] = (
     VideoProfile("C9", 200, 10, 3, 10, "retain"),
     VideoProfile("C10", 200, 10, 3, 10, "drop_old"),
     VideoProfile("C11", 300, 10, 10, 4, "drop_old"),
+    VideoProfile("C12", 120, 10, 3, 10, "idr_gated"),
 )
+
+# Pareto-oriented profiles used by the shielded controller.  Aggregation ten
+# is retained because an H4DX unit containing ten 64-byte H264D records and its
+# header fits below the 700-byte MCS-4 application limit.  The ``fresh_idr``
+# mode combines freshness dropping with mandatory decoder-state gating.
+SHIELDED_VIDEO_PROFILES: tuple[VideoProfile, ...] = (
+    VideoProfile("S0", 100, 10, 3, 10, "fresh_idr"),
+    VideoProfile("S1", 120, 10, 3, 10, "fresh_idr"),
+    VideoProfile("S2", 130, 10, 3, 10, "fresh_idr"),
+    VideoProfile("S3", 130, 10, 6, 10, "fresh_idr"),
+    VideoProfile("S4", 140, 10, 3, 10, "fresh_idr"),
+    VideoProfile("S5", 140, 10, 6, 10, "fresh_idr"),
+    VideoProfile("S6", 140, 10, 9, 10, "fresh_idr"),
+    VideoProfile("S7", 150, 10, 3, 10, "fresh_idr"),
+    VideoProfile("S8", 150, 10, 6, 10, "fresh_idr"),
+    VideoProfile("S9", 150, 10, 9, 10, "fresh_idr"),
+    VideoProfile("S10", 160, 10, 3, 10, "fresh_idr"),
+    VideoProfile("S11", 160, 10, 6, 10, "fresh_idr"),
+    VideoProfile("S12", 160, 10, 9, 10, "fresh_idr"),
+    VideoProfile("S13", 180, 10, 9, 10, "fresh_idr"),
+)
+
+SHIELDED_QARC_BITRATES_KBPS: tuple[int, ...] = (100, 120, 130, 140, 150, 160, 180)
+SHIELDED_POWER_OFFSETS: tuple[int, ...] = (0, 1)
 
 QARC_BITRATES_KBPS: tuple[int, ...] = (120, 150, 200, 250, 300)
 POWER_LEVELS_DBM: tuple[int, ...] = (0, 4, 7, 10, 13, 16, 19, 21, 23)
@@ -64,6 +89,7 @@ MCS_TABLE: dict[int, MCSDefinition] = {
 }
 
 OBSERVATION_DIM = 19
+SHIELDED_OBSERVATION_DIM = 24
 N_COSTS = 4
 COST_NAMES = ("loss", "latency", "queue", "continuity")
 
@@ -102,10 +128,17 @@ class DectH264Env:
     shadowing_sigma_db = 2.0
     fast_snr_sigma_db = 0.9
 
-    def __init__(self, seed: int, horizon: int = 180, route: str = "train") -> None:
+    def __init__(
+        self,
+        seed: int,
+        horizon: int = 180,
+        route: str = "train",
+        reward_energy_weight: float = 0.10,
+    ) -> None:
         self.seed = seed
         self.horizon = horizon
         self.route = route
+        self.reward_energy_weight = reward_energy_weight
         self.rng = np.random.default_rng(seed)
         self.reset(seed=seed, route=route)
 
@@ -135,6 +168,8 @@ class DectH264Env:
             self.rng = np.random.default_rng(seed)
         if route is not None:
             self.route = route
+        self._route_cache_t = None
+        self._route_cache_values = None
         self.t = 0
         self.absolute_time_s = 0.0
         self.radio_ready_s = 0.0
@@ -155,39 +190,117 @@ class DectH264Env:
             "energy_per_mbit_mj": 0.0,
             "gap": 0.0,
             "delay_gradient_ms": 0.0,
+            "h264d_pressure": 0.0,
+            "h4dx_pressure": 0.0,
+            "uart_pressure": 0.0,
+            "last_frame_bytes": 0.0,
+            "mean_snr_db": 20.0,
+            "target_bitrate_kbps": 200.0,
         }
         self._train_distance = float(self.rng.uniform(20.0, 900.0))
         self._train_target_distance = self._train_distance
         self._train_complexity = float(self.rng.uniform(0.15, 0.85))
+        self._train_target_complexity = self._train_complexity
         self._last_route_values = self._route_values(0)
         return self._observation(*self._last_route_values, mean_snr_db=20.0)
 
     def _route_values(self, t: int) -> tuple[float, float]:
+        if getattr(self, "_route_cache_t", None) == t:
+            return self._route_cache_values
         x = t / max(self.horizon - 1, 1)
         if self.route == "static-near":
-            return 100.0, 0.10
+            values = (100.0, 0.10)
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
         if self.route == "static-far":
-            return 1000.0, 0.12
+            values = (1000.0, 0.12)
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
         if self.route == "outbound-dynamic":
-            return 50.0 + 950.0 * x, min(1.0, 0.55 + 0.35 * x + 0.08 * math.sin(8 * math.pi * x))
+            values = (50.0 + 950.0 * x, min(1.0, 0.55 + 0.35 * x + 0.08 * math.sin(8 * math.pi * x)))
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
         if self.route == "roundtrip-dynamic":
             distance = 100.0 + 900.0 * (1.0 - abs(2.0 * x - 1.0))
             complexity = 0.58 + 0.32 * (0.5 + 0.5 * math.sin(6 * math.pi * x + 0.4))
-            return distance, min(1.0, complexity)
+            values = (distance, min(1.0, complexity))
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
         if self.route == "step-stress":
             segment = min(5, int(6 * x))
             distances = (50.0, 500.0, 1000.0, 250.0, 750.0, 1000.0)
             complexities = (0.25, 0.75, 0.95, 0.55, 0.90, 0.70)
-            return distances[segment], complexities[segment]
+            values = (distances[segment], complexities[segment])
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
+        if self.route == "final-outbound-oscillatory":
+            distance = 60.0 + 910.0 * x + 35.0 * math.sin(10.0 * math.pi * x)
+            complexity = 0.45 + 0.42 * x + 0.10 * math.sin(12.0 * math.pi * x + 0.3)
+            values = (float(np.clip(distance, 5.0, 1000.0)), float(np.clip(complexity, 0.0, 1.0)))
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
+        if self.route == "final-multi-leg":
+            distance = 100.0 + 850.0 * abs(math.sin(1.5 * math.pi * x))
+            complexity = 0.52 + 0.34 * (0.5 + 0.5 * math.sin(8.0 * math.pi * x + 0.8))
+            values = (distance, float(np.clip(complexity, 0.0, 1.0)))
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
+        if self.route == "final-burst-motion":
+            distance = 280.0 + 540.0 * x + 130.0 * math.sin(4.0 * math.pi * x)
+            burst = 0.35 if (0.20 <= x <= 0.35 or 0.62 <= x <= 0.82) else 0.0
+            complexity = 0.38 + burst + 0.12 * math.sin(14.0 * math.pi * x)
+            values = (float(np.clip(distance, 5.0, 1000.0)), float(np.clip(complexity, 0.0, 1.0)))
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
+        if self.route == "holdout-asymmetric-climb":
+            distance = 45.0 + 930.0 * x**1.35 + 22.0 * math.sin(14.0 * math.pi * x)
+            complexity = 0.30 + 0.42 * x + 0.13 * math.sin(9.0 * math.pi * x + 0.6)
+            values = (
+                float(np.clip(distance, 5.0, 1000.0)),
+                float(np.clip(complexity, 0.0, 1.0)),
+            )
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
+        if self.route == "holdout-offset-orbit":
+            distance = 525.0 + 405.0 * math.sin(2.0 * math.pi * x + 0.55)
+            complexity = 0.53 + 0.27 * math.sin(10.0 * math.pi * x + 1.1)
+            complexity += 0.16 if 0.44 <= x <= 0.58 else 0.0
+            values = (
+                float(np.clip(distance, 5.0, 1000.0)),
+                float(np.clip(complexity, 0.0, 1.0)),
+            )
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
+        if self.route == "holdout-return-bursts":
+            distance = 85.0 + 890.0 * (1.0 - abs(2.0 * x - 1.0))
+            burst = 0.42 if (0.12 <= x <= 0.25 or 0.55 <= x <= 0.66 or 0.86 <= x <= 0.94) else 0.0
+            complexity = 0.31 + burst + 0.10 * math.cos(16.0 * math.pi * x + 0.2)
+            values = (
+                float(np.clip(distance, 5.0, 1000.0)),
+                float(np.clip(complexity, 0.0, 1.0)),
+            )
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
 
         if t % 12 == 0:
             self._train_target_distance = float(self.rng.uniform(5.0, 1000.0))
         self._train_distance += 0.18 * (self._train_target_distance - self._train_distance)
         self._train_distance += float(self.rng.normal(0.0, 8.0))
         self._train_distance = float(np.clip(self._train_distance, 5.0, 1000.0))
-        innovation = float(self.rng.beta(2.0, 2.0))
-        self._train_complexity = float(np.clip(0.88 * self._train_complexity + 0.12 * innovation, 0.0, 1.0))
-        return self._train_distance, self._train_complexity
+        if self.route == "train-robust":
+            if t % 10 == 0:
+                self._train_target_complexity = float(self.rng.beta(0.7, 0.7))
+            self._train_complexity += 0.25 * (
+                self._train_target_complexity - self._train_complexity
+            )
+            self._train_complexity += float(self.rng.normal(0.0, 0.025))
+        else:
+            innovation = float(self.rng.beta(2.0, 2.0))
+            self._train_complexity = 0.88 * self._train_complexity + 0.12 * innovation
+        self._train_complexity = float(np.clip(self._train_complexity, 0.0, 1.0))
+        values = (self._train_distance, self._train_complexity)
+        self._route_cache_t, self._route_cache_values = t, values
+        return values
 
     @staticmethod
     def _payload_limit(mcs: int) -> int:
@@ -206,6 +319,210 @@ class DectH264Env:
         x = (snr_db - MCS_TABLE[mcs].snr_threshold_db) / cls.bler_slope_db
         logistic = math.exp(-x) / (1.0 + math.exp(-x)) if x >= 0 else 1.0 / (1.0 + math.exp(x))
         return min(0.999, cls.residual_bler + (1.0 - cls.residual_bler) * logistic)
+
+    @classmethod
+    def minimum_power_index(cls, distance_m: float, margin_db: float = 8.0) -> int:
+        required_snr = MCS_TABLE[4].snr_threshold_db + margin_db
+        for index, power_dbm in enumerate(POWER_LEVELS_DBM):
+            if cls._mean_snr_db(distance_m, power_dbm) >= required_snr:
+                return index
+        return len(POWER_LEVELS_DBM) - 1
+
+    def _predict_profile_metrics(
+        self,
+        profile: VideoProfile,
+        power_index: int,
+        prediction_horizon_s: float,
+        snr_guard_db: float = 0.0,
+    ) -> dict[str, float]:
+        """Deterministic short-horizon forecast used by the runtime shield."""
+        distance_m, complexity = self._route_values(self.t)
+        bitrate_bps, encoded_fps, _ = self._video_process(profile, complexity)
+        mean_frame_bytes = bitrate_bps / (8.0 * encoded_fps)
+        representative_bytes = max(100, int(round(1.15 * mean_frame_bytes)))
+        _, fragments = self._fragment_count(
+            representative_bytes,
+            profile.aggregation,
+            self._payload_limit(4),
+        )
+        radio_load = fragments * self.request_interval_s * encoded_fps
+        uart_load = bitrate_bps * 10.0 / (8.0 * self.uart_baud)
+        nominal_encode_ready = (
+            self.absolute_time_s
+            + self.capture_encode_s
+            + 0.5 / encoded_fps
+            + 0.006 * complexity
+        )
+        radio_backlog_s = max(0.0, self.radio_ready_s - nominal_encode_ready)
+        uart_backlog_s = max(0.0, self.uart_ready_s - nominal_encode_ready)
+        projected_radio_backlog = max(
+            0.0, radio_backlog_s + prediction_horizon_s * (radio_load - 1.0)
+        )
+        projected_uart_backlog = max(
+            0.0, uart_backlog_s + prediction_horizon_s * (uart_load - 1.0)
+        )
+        radio_capacity_s = min(
+            self.h4dx_queue_units * self.request_interval_s,
+            self.h264d_queue_records
+            * self.request_interval_s
+            / max(profile.aggregation, 1),
+        )
+        uart_capacity_s = self.uart_queue_bytes * 10.0 / self.uart_baud
+        queue_pressure = max(
+            projected_radio_backlog / max(radio_capacity_s, 1e-9),
+            projected_uart_backlog / max(uart_capacity_s, 1e-9),
+        )
+        latency_s = (
+            self.capture_encode_s
+            + 0.5 / encoded_fps
+            + 0.006 * complexity
+            + max(radio_backlog_s, uart_backlog_s)
+            + fragments * self.request_interval_s
+            + representative_bytes * 10.0 / self.uart_baud
+            + self.decode_display_s
+        )
+        mean_snr = self._mean_snr_db(distance_m, POWER_LEVELS_DBM[power_index])
+        fragment_bler = self._bler(mean_snr - snr_guard_db, 4)
+        frame_failure = 1.0 - (1.0 - fragment_bler) ** fragments
+        dependency_factor = 1.0 + 0.12 * max(profile.gop - 1, 0)
+        decoded_loss = min(1.0, frame_failure * dependency_factor)
+        return {
+            "loss": decoded_loss,
+            "latency_ms": 1000.0 * latency_s,
+            "queue_pressure": queue_pressure,
+            "mean_snr_db": mean_snr,
+        }
+
+    def shielded_action_mask(
+        self,
+        profiles: tuple[VideoProfile, ...] = SHIELDED_VIDEO_PROFILES,
+        power_offsets: tuple[int, ...] = SHIELDED_POWER_OFFSETS,
+        margin_db: float = 8.0,
+        prediction_horizon_s: float = 3.0,
+        maximum_predicted_loss: float = 0.03,
+        maximum_predicted_latency_ms: float = 485.0,
+        maximum_predicted_queue_pressure: float = 0.90,
+        snr_guard_db: float = 0.0,
+    ) -> np.ndarray:
+        """Return the state-dependent action set admitted by the model shield."""
+        distance_m, _ = self._route_values(self.t)
+        base_power = self.minimum_power_index(distance_m, margin_db)
+        mask = np.zeros(len(profiles) * len(power_offsets), dtype=bool)
+        for profile_index, profile in enumerate(profiles):
+            for offset_index, offset in enumerate(power_offsets):
+                flat_index = profile_index * len(power_offsets) + offset_index
+                power_index = min(base_power + offset, len(POWER_LEVELS_DBM) - 1)
+                if offset_index > 0 and power_index == min(
+                    base_power + power_offsets[offset_index - 1],
+                    len(POWER_LEVELS_DBM) - 1,
+                ):
+                    continue
+                forecast = self._predict_profile_metrics(
+                    profile, power_index, prediction_horizon_s, snr_guard_db
+                )
+                safe = (
+                    forecast["loss"] <= maximum_predicted_loss
+                    and forecast["latency_ms"] <= maximum_predicted_latency_ms
+                    and forecast["queue_pressure"] <= maximum_predicted_queue_pressure
+                )
+                if not self.decoder_synchronized and profile.gop > 3:
+                    safe = False
+                if safe:
+                    # Higher-power variants are dominated once this profile
+                    # satisfies the predictive reliability constraints.
+                    mask[flat_index] = True
+                    break
+        if not mask.any():
+            # The most conservative profile at the larger admissible power is
+            # the deterministic fallback when the forecast set is empty.
+            fallback = len(power_offsets) - 1
+            mask[fallback] = True
+        return mask
+
+    def resolve_shielded_action(
+        self,
+        action_index: int,
+        profiles: tuple[VideoProfile, ...] = SHIELDED_VIDEO_PROFILES,
+        power_offsets: tuple[int, ...] = SHIELDED_POWER_OFFSETS,
+        margin_db: float = 8.0,
+    ) -> tuple[VideoProfile, tuple[int, int, int]]:
+        profile_index, offset_index = divmod(action_index, len(power_offsets))
+        distance_m, _ = self._route_values(self.t)
+        base_power = self.minimum_power_index(distance_m, margin_db)
+        power_index = min(
+            base_power + power_offsets[offset_index], len(POWER_LEVELS_DBM) - 1
+        )
+        return profiles[profile_index], (profile_index, 4, power_index)
+
+    def step_shielded(
+        self,
+        action_index: int,
+        margin_db: float = 8.0,
+        action_mask: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, float, np.ndarray, bool, dict[str, Any]]:
+        mask = (
+            self.shielded_action_mask(margin_db=margin_db)
+            if action_mask is None
+            else np.asarray(action_mask, dtype=bool)
+        )
+        if mask.shape != (len(SHIELDED_VIDEO_PROFILES) * len(SHIELDED_POWER_OFFSETS),):
+            raise ValueError("action_mask has an incompatible shape")
+        shield_intervention = not bool(mask[action_index])
+        if shield_intervention:
+            action_index = int(np.flatnonzero(mask)[0])
+        profile, action = self.resolve_shielded_action(action_index, margin_db=margin_db)
+        obs, reward, costs, done, metrics = self._step_profile(
+            profile, action, source="shielded"
+        )
+        metrics["shield_action_index"] = action_index
+        metrics["shield_intervention"] = int(shield_intervention)
+        return self.shielded_observation(obs), reward, costs, done, metrics
+
+    def qarc_shielded_profile(self, rate_index: int) -> VideoProfile:
+        return VideoProfile(
+            f"QS{rate_index}",
+            SHIELDED_QARC_BITRATES_KBPS[rate_index],
+            10,
+            3,
+            10,
+            "fresh_idr",
+        )
+
+    def qarc_shielded_mask(self, margin_db: float = 8.0) -> np.ndarray:
+        profiles = tuple(
+            self.qarc_shielded_profile(i)
+            for i in range(len(SHIELDED_QARC_BITRATES_KBPS))
+        )
+        joint = self.shielded_action_mask(profiles=profiles, margin_db=margin_db)
+        return joint.reshape(len(profiles), len(SHIELDED_POWER_OFFSETS)).any(axis=1)
+
+    def step_qarc_shielded(
+        self, rate_index: int, margin_db: float = 8.0
+    ) -> tuple[np.ndarray, float, np.ndarray, bool, dict[str, Any]]:
+        profile = self.qarc_shielded_profile(rate_index)
+        profiles = tuple(
+            self.qarc_shielded_profile(i)
+            for i in range(len(SHIELDED_QARC_BITRATES_KBPS))
+        )
+        joint = self.shielded_action_mask(profiles=profiles, margin_db=margin_db)
+        choices = np.flatnonzero(joint.reshape(len(profiles), -1)[rate_index])
+        if len(choices) == 0:
+            safe_rates = np.flatnonzero(joint.reshape(len(profiles), -1).any(axis=1))
+            rate_index = int(safe_rates[0])
+            profile = profiles[rate_index]
+            choices = np.flatnonzero(joint.reshape(len(profiles), -1)[rate_index])
+        offset_index = int(choices[0])
+        _, action = self.resolve_shielded_action(
+            rate_index * len(SHIELDED_POWER_OFFSETS) + offset_index,
+            profiles=profiles,
+            margin_db=margin_db,
+        )
+        obs, reward, costs, done, metrics = self._step_profile(
+            profile, action, source="qarc_shielded"
+        )
+        metrics["shield_action_index"] = rate_index
+        metrics["shield_intervention"] = 0
+        return obs, reward, costs, done, metrics
 
     @classmethod
     def _fragment_count(cls, frame_bytes: int, aggregation: int, phy_limit: int) -> tuple[int, int]:
@@ -266,9 +583,13 @@ class DectH264Env:
         latencies: list[float] = []
         psnr_values: list[float] = []
         pressures: list[float] = []
+        h264d_pressures: list[float] = []
+        h4dx_pressures: list[float] = []
+        uart_pressures: list[float] = []
         latency_violations = 0
         pressure_violations = 0
         snr_values: list[float] = []
+        last_frame_bytes = 0
 
         for j in range(n_frames):
             capture_s = step_start + j / encoded_fps
@@ -278,6 +599,7 @@ class DectH264Env:
                 100,
                 int(round(_lognormal(self.rng, idr_mean if is_idr else p_mean, idr_cv if is_idr else p_cv))),
             )
+            last_frame_bytes = frame_bytes
             generated_bytes += frame_bytes
             units, fragments = self._fragment_count(frame_bytes, profile.aggregation, phy_limit)
             encode_ready = capture_s + self.capture_encode_s + 0.5 / encoded_fps + 0.006 * complexity
@@ -290,12 +612,14 @@ class DectH264Env:
             h264d_backlog = h4dx_backlog * profile.aggregation
             predicted_uart_start = max(radio_finish, self.uart_ready_s)
             uart_backlog = max(0.0, self.uart_ready_s - radio_finish) * self.uart_baud / 10.0
-            pressure = max(
-                h4dx_backlog / self.h4dx_queue_units,
-                h264d_backlog / self.h264d_queue_records,
-                uart_backlog / self.uart_queue_bytes,
-            )
+            h4dx_pressure = h4dx_backlog / self.h4dx_queue_units
+            h264d_pressure = h264d_backlog / self.h264d_queue_records
+            uart_pressure = uart_backlog / self.uart_queue_bytes
+            pressure = max(h4dx_pressure, h264d_pressure, uart_pressure)
             pressures.append(min(2.0, pressure))
+            h264d_pressures.append(min(2.0, h264d_pressure))
+            h4dx_pressures.append(min(2.0, h4dx_pressure))
+            uart_pressures.append(min(2.0, uart_pressure))
             pressure_violations += int(pressure > 1.0)
 
             if (
@@ -310,11 +634,19 @@ class DectH264Env:
             predicted_latency = (
                 predicted_uart_start + frame_bytes * 10.0 / self.uart_baud + self.decode_display_s - capture_s
             )
-            if profile.drop_mode == "drop_old" and predicted_latency > self.freshness_deadline_s and not is_idr:
+            if (
+                profile.drop_mode in ("drop_old", "fresh_idr")
+                and predicted_latency > self.freshness_deadline_s
+                and not is_idr
+            ):
                 stale += 1
                 self.decoder_synchronized = False
                 continue
-            if profile.drop_mode == "idr_gated" and not self.decoder_synchronized and not is_idr:
+            if (
+                profile.drop_mode in ("idr_gated", "fresh_idr")
+                and not self.decoder_synchronized
+                and not is_idr
+            ):
                 gated += 1
                 continue
 
@@ -370,6 +702,9 @@ class DectH264Env:
         latency_ms = float(np.mean(latencies)) if latencies else 1200.0
         psnr_db = float(np.mean(psnr_values)) if psnr_values else 0.0
         queue_pressure = float(np.mean(pressures)) if pressures else 0.0
+        h264d_pressure = float(np.mean(h264d_pressures)) if h264d_pressures else 0.0
+        h4dx_pressure = float(np.mean(h4dx_pressures)) if h4dx_pressures else 0.0
+        uart_pressure = float(np.mean(uart_pressures)) if uart_pressures else 0.0
         airtime_s = submitted_fragments * self.request_interval_s
         rf_energy_mj = 10.0 ** (tx_power_dbm / 10.0) * airtime_s
         delivered_mbit = delivered_bytes * 8.0 / 1_000_000.0
@@ -381,7 +716,12 @@ class DectH264Env:
         fps_norm = decoded_frames / 8.2
         freshness = math.exp(-min(latency_ms, 2000.0) / 600.0)
         energy_penalty = min(math.log10(1.0 + energy_per_mbit) / 2.0, 1.5)
-        reward = 1.40 * quality_norm + 0.80 * fps_norm + 0.40 * freshness - 0.10 * energy_penalty
+        reward = (
+            1.40 * quality_norm
+            + 0.80 * fps_norm
+            + 0.40 * freshness
+            - self.reward_energy_weight * energy_penalty
+        )
         reward -= 0.025 * switch_count
 
         costs = np.asarray(
@@ -416,6 +756,9 @@ class DectH264Env:
             "mean_latency_ms": latency_ms,
             "latency_violation_rate": float(costs[1]),
             "mean_queue_pressure": queue_pressure,
+            "h264d_pressure": h264d_pressure,
+            "h4dx_pressure": h4dx_pressure,
+            "uart_pressure": uart_pressure,
             "queue_violation_rate": float(costs[2]),
             "gap_count_gt_500ms": gaps,
             "psnr_y_db": psnr_db,
@@ -432,6 +775,8 @@ class DectH264Env:
             "cost_queue": float(costs[2]),
             "cost_continuity": float(costs[3]),
             "delay_gradient_ms": delay_gradient,
+            "last_frame_bytes": last_frame_bytes,
+            "action_switch_count": switch_count,
         }
         self.previous_metrics = {
             "loss": loss,
@@ -444,6 +789,12 @@ class DectH264Env:
             "energy_per_mbit_mj": energy_per_mbit,
             "gap": float(gaps),
             "delay_gradient_ms": delay_gradient,
+            "h264d_pressure": h264d_pressure,
+            "h4dx_pressure": h4dx_pressure,
+            "uart_pressure": uart_pressure,
+            "last_frame_bytes": float(last_frame_bytes),
+            "mean_snr_db": float(metrics["mean_snr_db"]),
+            "target_bitrate_kbps": float(profile.bitrate_kbps),
         }
         self.previous_action = action
         self.t += 1
@@ -480,6 +831,28 @@ class DectH264Env:
             dtype=np.float32,
         )
 
+    def shielded_observation(self, base: np.ndarray | None = None) -> np.ndarray:
+        """Return the base observation plus queue, GOP, and frame-size telemetry."""
+        if base is None:
+            distance_m, complexity = self._route_values(self.t)
+            base = self._observation(
+                distance_m,
+                complexity,
+                float(self.previous_metrics.get("mean_snr_db", 20.0)),
+            )
+        m = self.previous_metrics
+        extra = np.asarray(
+            [
+                float(np.clip(m.get("h264d_pressure", 0.0), 0.0, 2.0)),
+                float(np.clip(m.get("h4dx_pressure", 0.0), 0.0, 2.0)),
+                float(np.clip(m.get("uart_pressure", 0.0), 0.0, 2.0)),
+                float(np.clip(self.frames_since_idr / 10.0, 0.0, 1.0)),
+                float(np.clip(m.get("last_frame_bytes", 0.0) / 40_000.0, 0.0, 2.0)),
+            ],
+            dtype=np.float32,
+        )
+        return np.concatenate((base.astype(np.float32, copy=False), extra))
+
     def qarc_state(self, history: np.ndarray) -> np.ndarray:
         """Update QARC's seven-channel history using the last transition."""
         state = np.roll(history.copy(), -1, axis=1)
@@ -503,6 +876,27 @@ class DectH264Env:
             state[6, len(QARC_BITRATES_KBPS) :] = state[6, len(QARC_BITRATES_KBPS) - 1]
         return state.astype(np.float32)
 
+    def qarc_shielded_state(self, history: np.ndarray) -> np.ndarray:
+        """QARC state with the bitrate candidates used in the fair baseline."""
+        state = np.roll(history.copy(), -1, axis=1)
+        m = self.previous_metrics
+        rate = float(m.get("target_bitrate_kbps", SHIELDED_QARC_BITRATES_KBPS[0]))
+        nearest = int(np.argmin(np.abs(np.asarray(SHIELDED_QARC_BITRATES_KBPS) - rate)))
+        state[0, -1] = nearest / max(len(SHIELDED_QARC_BITRATES_KBPS) - 1, 1)
+        state[1, -1] = min(float(m["delivered_bitrate_kbps"]) / 200.0, 1.5)
+        state[2, -1] = min(abs(float(m["delay_gradient_ms"])) / 100.0, 1.0)
+        state[3, -1] = float(m["loss"])
+        fft = np.fft.fft(state[1])
+        state[4] = np.real(fft) / max(state.shape[1], 1)
+        state[5] = np.imag(fft) / max(state.shape[1], 1)
+        _, complexity = self._route_values(min(self.t, self.horizon - 1))
+        for i, candidate_rate in enumerate(SHIELDED_QARC_BITRATES_KBPS):
+            profile = self.qarc_shielded_profile(i)
+            _, _, anchor = self._video_process(profile, complexity)
+            predicted_psnr = anchor + 5.5 * math.log10(max(candidate_rate / 200.0, 0.05))
+            state[6, i] = np.clip((predicted_psnr - 25.0) / 15.0, 0.0, 1.0)
+        return state.astype(np.float32)
+
 
 TEST_ROUTES = (
     "static-near",
@@ -510,4 +904,16 @@ TEST_ROUTES = (
     "outbound-dynamic",
     "roundtrip-dynamic",
     "step-stress",
+)
+
+FINAL_TEST_ROUTES = (
+    "final-outbound-oscillatory",
+    "final-multi-leg",
+    "final-burst-motion",
+)
+
+FINAL_HOLDOUT_ROUTES = (
+    "holdout-asymmetric-climb",
+    "holdout-offset-orbit",
+    "holdout-return-bursts",
 )
