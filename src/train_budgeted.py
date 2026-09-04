@@ -55,6 +55,9 @@ def train_budgeted_ppo(
     seed: int,
     interactions_override: int | None = None,
     variant: str = "proposed",
+    training_route: str = "train-robust",
+    capability_level: str = "full",
+    output_tag: str | None = None,
 ) -> Path:
     config = load_config()
     settings = dict(config["budgeted_dmprl"])
@@ -63,6 +66,8 @@ def train_budgeted_ppo(
     planner_weight = settings["planner_logit_weight"] if variant == "proposed" else 0.0
     settings["training_variant"] = variant
     settings["effective_planner_logit_weight"] = planner_weight
+    settings["training_route"] = training_route
+    settings["capability_level"] = capability_level
     interaction_budget = interactions_override or settings["interaction_budget"]
     n_envs = settings["parallel_environments"]
     rollout_steps = settings["rollout_steps"]
@@ -76,7 +81,7 @@ def train_budgeted_ppo(
         BudgetedDectH264Env(
             seed * 70_000 + i,
             horizon=horizon,
-            route="train-robust",
+            route=training_route,
             budgets=_budgets(config),
         )
         for i in range(n_envs)
@@ -148,7 +153,7 @@ def train_budgeted_ppo(
                     observation = env.budgeted_observation(
                         env.reset(
                             seed=seed * 70_000 + update * n_envs + i + 1,
-                            route="train-robust",
+                            route=training_route,
                         )
                     )
                     history = sequence_from_observation(observation, history_length)
@@ -248,7 +253,8 @@ def train_budgeted_ppo(
 
     checkpoint_dir = ROOT / "results" / "checkpoints"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
-    checkpoint_path = checkpoint_dir / f"budgeted_dmprl_{variant}_seed{seed}.pt"
+    tag = output_tag or variant
+    checkpoint_path = checkpoint_dir / f"budgeted_dmprl_{tag}_seed{seed}.pt"
     torch.save(
         {
             "algorithm": f"budgeted_dmprl_{variant}",
@@ -261,7 +267,7 @@ def train_budgeted_ppo(
         },
         checkpoint_path,
     )
-    log_path = ROOT / "results" / f"training_budgeted_dmprl_{variant}_seed{seed}.csv"
+    log_path = ROOT / "results" / f"training_budgeted_dmprl_{tag}_seed{seed}.csv"
     with log_path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(log_rows[0]))
         writer.writeheader()
@@ -269,9 +275,15 @@ def train_budgeted_ppo(
     return checkpoint_path
 
 
-def train_budgeted_qarc(seed: int, interactions_override: int | None = None) -> Path:
+def train_budgeted_qarc(
+    seed: int,
+    interactions_override: int | None = None,
+    training_route: str = "train-robust",
+    output_tag: str | None = None,
+) -> Path:
     config = load_config()
-    settings = config["budgeted_qarc"]
+    settings = dict(config["budgeted_qarc"])
+    settings["training_route"] = training_route
     interaction_budget = interactions_override or settings["interaction_budget"]
     n_envs = settings["parallel_agents"]
     n_step = settings["n_step"]
@@ -284,7 +296,7 @@ def train_budgeted_qarc(seed: int, interactions_override: int | None = None) -> 
         BudgetedDectH264Env(
             seed * 80_000 + i,
             horizon=horizon,
-            route="train-robust",
+            route=training_route,
             budgets=_budgets(config),
         )
         for i in range(n_envs)
@@ -332,7 +344,7 @@ def train_budgeted_qarc(seed: int, interactions_override: int | None = None) -> 
                 if done:
                     env.reset(
                         seed=seed * 80_000 + update * n_envs + i + 1,
-                        route="train-robust",
+                        route=training_route,
                     )
                     histories[i].fill(0.0)
                     histories[i] = env.budgeted_qarc_state(histories[i])
@@ -382,7 +394,8 @@ def train_budgeted_qarc(seed: int, interactions_override: int | None = None) -> 
 
     checkpoint_dir = ROOT / "results" / "checkpoints"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
-    checkpoint_path = checkpoint_dir / f"budgeted_qarc_seed{seed}.pt"
+    tag = output_tag or "qarc"
+    checkpoint_path = checkpoint_dir / f"budgeted_{tag}_seed{seed}.pt"
     torch.save(
         {
             "algorithm": "budgeted_qarc",
@@ -393,7 +406,7 @@ def train_budgeted_qarc(seed: int, interactions_override: int | None = None) -> 
         },
         checkpoint_path,
     )
-    log_path = ROOT / "results" / f"training_budgeted_qarc_seed{seed}.csv"
+    log_path = ROOT / "results" / f"training_budgeted_{tag}_seed{seed}.csv"
     with log_path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(log_rows[0]))
         writer.writeheader()
@@ -408,13 +421,41 @@ def main() -> None:
     )
     parser.add_argument("--seed", type=int, default=101)
     parser.add_argument("--interactions", type=int)
+    parser.add_argument("--training-route", default="train-robust")
+    parser.add_argument("--capability-level", default="full")
+    parser.add_argument("--output-tag")
     args = parser.parse_args()
     if args.algorithm in ("proposed", "all"):
-        print(train_budgeted_ppo(args.seed, args.interactions, "proposed"))
+        print(
+            train_budgeted_ppo(
+                args.seed,
+                args.interactions,
+                "proposed",
+                args.training_route,
+                args.capability_level,
+                args.output_tag,
+            )
+        )
     if args.algorithm in ("no_planner", "all"):
-        print(train_budgeted_ppo(args.seed, args.interactions, "no_planner"))
+        print(
+            train_budgeted_ppo(
+                args.seed,
+                args.interactions,
+                "no_planner",
+                args.training_route,
+                args.capability_level,
+                args.output_tag,
+            )
+        )
     if args.algorithm in ("qarc", "all"):
-        print(train_budgeted_qarc(args.seed, args.interactions))
+        print(
+            train_budgeted_qarc(
+                args.seed,
+                args.interactions,
+                args.training_route,
+                args.output_tag,
+            )
+        )
 
 
 if __name__ == "__main__":

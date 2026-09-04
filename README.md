@@ -1,10 +1,9 @@
-# Budget-Aware Model-Predictive RL for Embedded H.264 over DECT NR+
+# Stress-Resilient Model-Predictive RL for Embedded H.264 Video over DECT NR+
 
 This repository contains the hardware-calibrated digital testbed, budget-aware
 receding-horizon planner, recurrent Proximal Policy Optimization (PPO)
-controller, controlled QARC-DECT baseline, matched ablations, evaluation
-artifacts, and IEEE manuscript for the study **Budget-Aware Model-Predictive
-Reinforcement Learning for Embedded H.264 Video over DECT NR+**.
+controller, controlled QARC-DECT baseline, nested capability study,
+long-horizon stress evaluation, publication artifacts, and IEEE manuscript.
 
 ## Evidence boundary
 
@@ -31,17 +30,14 @@ PyTorch uses deterministic CPU execution. Every training seed writes a
 checkpoint under `results/checkpoints/` and a CSV training log under
 `results/`.
 
-## Train the final controllers
+## Train the long-horizon study controllers
 
-The paper uses seeds `101`, `202`, `303`, `404`, and `505`. Each learned method
-receives 327,680 environment interactions per seed.
+The paper uses seeds `101`, `202`, `303`, `404`, and `505`. QARC-DECT and each
+of the five nested controller variants receive 327,680 environment
+interactions per seed. The command below trains one seed per worker:
 
 ```bash
-for seed in 101 202 303 404 505; do
-  python src/train_budgeted.py --algorithm proposed --seed "$seed"
-  python src/train_budgeted.py --algorithm no_planner --seed "$seed"
-  python src/train_budgeted.py --algorithm qarc --seed "$seed"
-done
+python src/train_long_horizon.py --workers 5
 ```
 
 The proposed method uses a 160-unit gated recurrent network, an eight-epoch
@@ -50,28 +46,31 @@ nominal actions derive from 28 profiles spanning 80--240 kbit/s, 6--10
 frame/s, GOP lengths 3--15, MCS-dependent aggregation, MCS 0--4, two
 distance-dependent power choices, and explicit IDR recovery.
 
-`no_planner` keeps the same PPO architecture, reward, state, action catalogue,
-seeds, and interaction budget but removes the physical/budget planner and its
-logit bias. `qarc` implements the controlled QARC-DECT rate-only baseline. The
-planner-only ablation requires no training and is evaluated by the next step.
+The nested variants expose, in order: rate and frame rate; GOP structure;
+MCS-compatible record aggregation; radio power; and explicit IDR recovery.
+Every level retains the action set of the preceding level. QARC-DECT is trained
+on the same stress distribution and with the same interaction budget.
 
 ## Evaluate and regenerate artifacts
 
-The accepted final evaluation uses three strictly held-out route functions and
-ten seeds that were not used for design or training:
+The final evaluation uses six fixed stress protocols and ten seeds that were
+not used for design or training. Each episode lasts 1,800 s:
 
 ```bash
 source .venv/bin/activate
-python src/evaluate_budgeted.py \
-  --output-prefix budgeted_holdout_ungated
-python src/plot_budgeted.py
+python src/evaluate_long_horizon.py --workers 5
+python src/plot_long_horizon.py
 ```
 
-The evaluator crosses five trained policies, ten evaluation seeds, and three
-180-s routes, producing 150 paired episodes per method. It writes per-step
-data, episode summaries, and paired 95% bootstrap intervals based on 10,000
-resamples. The plotter regenerates all publication PDF/PNG figures and the two
-LaTeX result tables.
+The evaluator crosses five trained policies, ten evaluation seeds, and six
+1,800-s routes, producing 300 paired episodes and 150 modeled hours per
+method. It reports interruption rate and duration, time to first interruption,
+decoder-resynchronization delay, P95/P99 latency and queue pressure, and the
+fraction of rolling 180-s windows that jointly satisfy all operating limits.
+Paired confidence intervals use a 10,000-replicate two-stage hierarchical
+bootstrap that resamples trained policies and then episodes within each
+policy. The plotter regenerates the publication figures and LaTeX result
+tables.
 
 ## Build the manuscript
 
@@ -91,20 +90,21 @@ because the manuscript imports generated tables from `results/`.
 ## Reproducibility map
 
 - `configs/experiment.json`: seeds, budgets, planner thresholds, and optimizers.
-- `src/environment.py`: radio, video, queue, decoder, and held-out route model.
-- `src/budgeted_environment.py`: 29-feature budget state, 150-action catalogue,
+- `src/environment.py`: radio, video, queue, decoder, and stress-route model.
+- `src/budgeted_environment.py`: 29-feature budget state, 150-action catalog,
   MCS-dependent aggregation, remaining budgets, and receding-horizon planner.
 - `src/agents.py`: recurrent masked PPO and QARC-DECT networks.
-- `src/train_budgeted.py`: proposed, no-planner, and QARC-DECT training.
-- `src/evaluate_budgeted.py`: paired held-out evaluation and bootstrap analysis.
-- `src/plot_budgeted.py`: publication figures and LaTeX tables.
-- `results/budgeted_holdout_ungated_episodes.csv`: final episode-level data.
-- `results/budgeted_holdout_ungated_steps.csv.gz`: final decision-epoch data.
-- `results/budgeted_holdout_ungated_summary.csv`: aggregate method results.
-- `results/budgeted_holdout_ungated_paired_vs_qarc.csv`: paired intervals.
-- `results/budgeted_main_results_table.tex`: generated aggregate table.
-- `results/budgeted_paired_results_table.tex`: generated paired table.
-- `paper/figures/budgeted_*.pdf`: publication vector figures.
+- `src/train_long_horizon.py`: matched multiseed training for the capability study.
+- `src/evaluate_long_horizon.py`: paired 1,800-s evaluation and bootstrap analysis.
+- `src/plot_long_horizon.py`: publication figures and LaTeX tables.
+- `results/long_horizon_stress_episodes.csv`: final episode-level data.
+- `results/long_horizon_stress_summary.csv`: aggregate method results.
+- `results/long_horizon_stress_routes.csv`: route-specific results.
+- `results/long_horizon_stress_paired_vs_qarc.csv`: paired intervals.
+- `results/long_horizon_stress_paired_by_route.csv`: route-specific intervals.
+- `results/long_horizon_stress_incremental.csv`: adjacent capability effects.
+- `results/long_horizon_stress_representative_traces.csv.gz`: selected traces.
+- `paper/figures/long_*.pdf`: publication vector figures.
 - `paper/main.tex`: independent IEEE manuscript.
 
 Earlier PPO-Lagrangian, enhanced-profile, and one-step shield experiments remain

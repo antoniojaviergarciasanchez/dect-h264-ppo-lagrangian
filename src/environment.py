@@ -175,6 +175,7 @@ class DectH264Env:
         self.radio_ready_s = 0.0
         self.uart_ready_s = 0.0
         self.decoder_synchronized = True
+        self.decoder_unsynchronized_since_s: float | None = None
         self.last_decoded_s: float | None = None
         self.frames_since_idr = 0
         self.shadowing_db = 0.0
@@ -282,12 +283,70 @@ class DectH264Env:
             self._route_cache_t, self._route_cache_values = t, values
             return values
 
+        if self.route == "stress-range-sweep":
+            phase = (t % 600) / 600.0
+            triangle = 1.0 - abs(2.0 * phase - 1.0)
+            distance = 50.0 + 950.0 * triangle
+            complexity = 0.48 + 0.18 * math.sin(2.0 * math.pi * t / 135.0 + 0.4)
+            values = (distance, float(np.clip(complexity, 0.0, 1.0)))
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
+        if self.route == "stress-shadowing-outages":
+            distance = 610.0 + 260.0 * math.sin(2.0 * math.pi * t / 420.0 + 0.7)
+            complexity = 0.52 + 0.16 * math.sin(2.0 * math.pi * t / 95.0)
+            values = (
+                float(np.clip(distance, 100.0, 950.0)),
+                float(np.clip(complexity, 0.0, 1.0)),
+            )
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
+        if self.route == "stress-complexity-bursts":
+            distance = 420.0 + 210.0 * math.sin(2.0 * math.pi * t / 510.0)
+            burst_phase = t % 180
+            burst = 0.58 if 60 <= burst_phase < 95 else 0.0
+            complexity = 0.25 + burst + 0.09 * math.sin(2.0 * math.pi * t / 37.0)
+            values = (
+                float(np.clip(distance, 100.0, 750.0)),
+                float(np.clip(complexity, 0.0, 1.0)),
+            )
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
+        if self.route == "stress-decoder-recovery":
+            distance = 565.0 + 270.0 * math.sin(2.0 * math.pi * t / 480.0 + 0.3)
+            complexity = 0.58 + 0.20 * math.sin(2.0 * math.pi * t / 73.0 + 0.8)
+            values = (
+                float(np.clip(distance, 150.0, 900.0)),
+                float(np.clip(complexity, 0.0, 1.0)),
+            )
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
+        if self.route == "stress-uart-congestion":
+            distance = 370.0 + 180.0 * math.sin(2.0 * math.pi * t / 390.0 + 0.2)
+            complexity = 0.55 + 0.22 * math.sin(2.0 * math.pi * t / 81.0)
+            values = (
+                float(np.clip(distance, 100.0, 650.0)),
+                float(np.clip(complexity, 0.0, 1.0)),
+            )
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
+        if self.route == "stress-mixed-mobile":
+            phase = (t % 720) / 720.0
+            distance = 80.0 + 900.0 * (1.0 - abs(2.0 * phase - 1.0))
+            burst = 0.34 if 145 <= (t % 360) < 195 else 0.0
+            complexity = 0.36 + burst + 0.16 * math.sin(2.0 * math.pi * t / 67.0)
+            values = (
+                float(np.clip(distance, 5.0, 1000.0)),
+                float(np.clip(complexity, 0.0, 1.0)),
+            )
+            self._route_cache_t, self._route_cache_values = t, values
+            return values
+
         if t % 12 == 0:
             self._train_target_distance = float(self.rng.uniform(5.0, 1000.0))
         self._train_distance += 0.18 * (self._train_target_distance - self._train_distance)
         self._train_distance += float(self.rng.normal(0.0, 8.0))
         self._train_distance = float(np.clip(self._train_distance, 5.0, 1000.0))
-        if self.route == "train-robust":
+        if self.route in ("train-robust", "train-stress"):
             if t % 10 == 0:
                 self._train_target_complexity = float(self.rng.beta(0.7, 0.7))
             self._train_complexity += 0.25 * (
@@ -301,6 +360,65 @@ class DectH264Env:
         values = (self._train_distance, self._train_complexity)
         self._route_cache_t, self._route_cache_values = t, values
         return values
+
+    def _path_loss_offset_db(self, t: int) -> float:
+        """Deterministic excess attenuation used by the stress protocols."""
+        if self.route == "stress-shadowing-outages":
+            phase = t % 300
+            if 238 <= phase < 250:
+                return 8.0
+            if 146 <= phase < 152:
+                return 5.0
+            if 68 <= phase < 71:
+                return 3.0
+        if self.route == "stress-mixed-mobile":
+            phase = t % 360
+            if 270 <= phase < 278:
+                return 6.0
+            if 92 <= phase < 96:
+                return 3.5
+        if self.route == "train-stress":
+            phase = (t + self.seed % 97) % 240
+            if 171 <= phase < 177:
+                return 5.5
+            if 79 <= phase < 82:
+                return 3.0
+        return 0.0
+
+    def _effective_uart_baud(self, t: int) -> float:
+        """Return the UART service rate after exogenous load sharing."""
+        factor = 1.0
+        if self.route == "stress-uart-congestion":
+            phase = t % 240
+            if 55 <= phase < 100:
+                factor = 0.65
+            elif 158 <= phase < 190:
+                factor = 0.80
+        elif self.route == "stress-mixed-mobile":
+            phase = t % 360
+            if 145 <= phase < 185:
+                factor = 0.72
+        elif self.route == "train-stress":
+            phase = (t + self.seed % 83) % 210
+            if 122 <= phase < 148:
+                factor = 0.72
+        return self.uart_baud * factor
+
+    def _forced_radio_outage(self, t: int) -> bool:
+        """Inject a short trace-defined delivery outage shared by all methods."""
+        if self.route == "stress-decoder-recovery":
+            phase = t % 180
+            return phase in (88, 89 if (t // 180) % 3 == 2 else -1)
+        if self.route == "stress-mixed-mobile":
+            return t % 360 == 224
+        if self.route == "train-stress":
+            return (t + self.seed % 109) % 173 == 91
+        return False
+
+    def _lose_decoder_synchronization(self, event_time_s: float) -> None:
+        if self.decoder_synchronized:
+            self.decoder_unsynchronized_since_s = event_time_s
+        self.decoder_synchronized = False
 
     @staticmethod
     def _payload_limit(mcs: int) -> int:
@@ -574,12 +692,17 @@ class DectH264Env:
         p_cv = 0.23 + 0.29 * complexity
         idr_cv = 0.30 + 0.15 * complexity
         phy_limit = self._payload_limit(mcs)
-        average_snr = self._mean_snr_db(distance_m, tx_power_dbm)
+        path_loss_offset_db = self._path_loss_offset_db(self.t)
+        average_snr = self._mean_snr_db(distance_m, tx_power_dbm) - path_loss_offset_db
+        effective_uart_baud = self._effective_uart_baud(self.t)
+        forced_radio_outage = self._forced_radio_outage(self.t)
 
         step_start = self.absolute_time_s
         generated_bytes = delivered_bytes = 0
         decoded_frames = submitted_fragments = 0
         failures = gaps = overflow = stale = gated = 0
+        gap_duration_s = 0.0
+        recovery_durations_s: list[float] = []
         latencies: list[float] = []
         psnr_values: list[float] = []
         pressures: list[float] = []
@@ -611,7 +734,7 @@ class DectH264Env:
             h4dx_backlog = backlog_requests / fragments_per_unit
             h264d_backlog = h4dx_backlog * profile.aggregation
             predicted_uart_start = max(radio_finish, self.uart_ready_s)
-            uart_backlog = max(0.0, self.uart_ready_s - radio_finish) * self.uart_baud / 10.0
+            uart_backlog = max(0.0, self.uart_ready_s - radio_finish) * effective_uart_baud / 10.0
             h4dx_pressure = h4dx_backlog / self.h4dx_queue_units
             h264d_pressure = h264d_backlog / self.h264d_queue_records
             uart_pressure = uart_backlog / self.uart_queue_bytes
@@ -628,11 +751,11 @@ class DectH264Env:
                 or uart_backlog > self.uart_queue_bytes
             ) and not is_idr:
                 overflow += 1
-                self.decoder_synchronized = False
+                self._lose_decoder_synchronization(encode_ready)
                 continue
 
             predicted_latency = (
-                predicted_uart_start + frame_bytes * 10.0 / self.uart_baud + self.decode_display_s - capture_s
+                predicted_uart_start + frame_bytes * 10.0 / effective_uart_baud + self.decode_display_s - capture_s
             )
             if (
                 profile.drop_mode in ("drop_old", "fresh_idr")
@@ -640,7 +763,7 @@ class DectH264Env:
                 and not is_idr
             ):
                 stale += 1
-                self.decoder_synchronized = False
+                self._lose_decoder_synchronization(predicted_uart_start)
                 continue
             if (
                 profile.drop_mode in ("idr_gated", "fresh_idr")
@@ -661,25 +784,33 @@ class DectH264Env:
             snr_values.append(snr)
             bler = self._bler(snr, mcs)
             complete = bool(self.rng.random() < (1.0 - bler) ** fragments)
+            if forced_radio_outage:
+                complete = False
             if not complete:
                 failures += 1
-                self.decoder_synchronized = False
+                self._lose_decoder_synchronization(radio_finish)
                 continue
 
+            recovery_start_s = None
             if is_idr:
+                recovery_start_s = self.decoder_unsynchronized_since_s
                 self.decoder_synchronized = True
             elif not self.decoder_synchronized:
                 continue
 
             uart_start = max(radio_finish, self.uart_ready_s)
-            uart_finish = uart_start + frame_bytes * 10.0 / self.uart_baud
+            uart_finish = uart_start + frame_bytes * 10.0 / effective_uart_baud
             self.uart_ready_s = uart_finish
             display_s = uart_finish + self.decode_display_s
+            if recovery_start_s is not None:
+                recovery_durations_s.append(max(0.0, display_s - recovery_start_s))
+                self.decoder_unsynchronized_since_s = None
             latency_ms = 1000.0 * (display_s - capture_s)
             latencies.append(latency_ms)
             latency_violations += int(latency_ms > 600.0)
             if self.last_decoded_s is not None and display_s - self.last_decoded_s > self.continuity_gap_s:
                 gaps += 1
+                gap_duration_s += display_s - self.last_decoded_s
             self.last_decoded_s = display_s
             decoded_frames += 1
             delivered_bytes += frame_bytes
@@ -749,9 +880,15 @@ class DectH264Env:
             "mcs": mcs,
             "tx_power_dbm": tx_power_dbm,
             "mean_snr_db": float(np.mean(snr_values)) if snr_values else average_snr,
+            "path_loss_offset_db": path_loss_offset_db,
+            "effective_uart_baud": effective_uart_baud,
+            "forced_radio_outage": int(forced_radio_outage),
             "generated_bitrate_kbps": generated_bitrate,
             "delivered_bitrate_kbps": delivered_bitrate,
             "decoded_fps": float(decoded_frames),
+            "generated_frames": n_frames,
+            "decoded_frames": decoded_frames,
+            "lost_frames": n_frames - decoded_frames,
             "frame_loss_rate": loss,
             "mean_latency_ms": latency_ms,
             "latency_violation_rate": float(costs[1]),
@@ -761,6 +898,15 @@ class DectH264Env:
             "uart_pressure": uart_pressure,
             "queue_violation_rate": float(costs[2]),
             "gap_count_gt_500ms": gaps,
+            "gap_duration_s": gap_duration_s,
+            "recovery_count": len(recovery_durations_s),
+            "recovery_times_s": tuple(recovery_durations_s),
+            "mean_recovery_time_s": (
+                float(np.mean(recovery_durations_s)) if recovery_durations_s else 0.0
+            ),
+            "max_recovery_time_s": (
+                float(np.max(recovery_durations_s)) if recovery_durations_s else 0.0
+            ),
             "psnr_y_db": psnr_db,
             "rf_energy_mj": rf_energy_mj,
             "rf_energy_per_delivered_mbit_mj": energy_per_mbit,
@@ -916,4 +1062,13 @@ FINAL_HOLDOUT_ROUTES = (
     "holdout-asymmetric-climb",
     "holdout-offset-orbit",
     "holdout-return-bursts",
+)
+
+LONG_STRESS_ROUTES = (
+    "stress-range-sweep",
+    "stress-shadowing-outages",
+    "stress-complexity-bursts",
+    "stress-decoder-recovery",
+    "stress-uart-congestion",
+    "stress-mixed-mobile",
 )

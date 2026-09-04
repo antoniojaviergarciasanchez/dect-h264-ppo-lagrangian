@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from environment import (
     DectH264Env,
+    LONG_STRESS_ROUTES,
     OBSERVATION_DIM,
     POWER_LEVELS_DBM,
     SHIELDED_OBSERVATION_DIM,
@@ -18,7 +19,9 @@ from environment import (
 from budgeted_environment import (
     BUDGETED_ACTIONS,
     BUDGETED_OBSERVATION_DIM,
+    CAPABILITY_LEVELS,
     BudgetedDectH264Env,
+    capability_action_mask,
 )
 from train_shielded import load_config
 
@@ -125,6 +128,33 @@ class EnvironmentTests(unittest.TestCase):
                 + profile.aggregation * DectH264Env.record_bytes
             )
             self.assertLessEqual(unit_bytes, DectH264Env._payload_limit(action.mcs))
+
+    def test_capability_masks_are_nested_and_nonempty(self):
+        masks = [capability_action_mask(level) for level in CAPABILITY_LEVELS]
+        self.assertTrue(all(mask.any() for mask in masks))
+        for narrower, wider in zip(masks, masks[1:]):
+            self.assertTrue(np.all(~narrower | wider))
+            self.assertGreater(wider.sum(), narrower.sum())
+
+    def test_long_stress_routes_are_bounded(self):
+        for route in LONG_STRESS_ROUTES:
+            env = DectH264Env(seed=23, horizon=1800, route=route)
+            for t in (0, 89, 360, 899, 1799):
+                distance, complexity = env._route_values(t)
+                self.assertGreaterEqual(distance, 5.0)
+                self.assertLessEqual(distance, 1000.0)
+                self.assertGreaterEqual(complexity, 0.0)
+                self.assertLessEqual(complexity, 1.0)
+
+    def test_stress_events_are_trace_defined(self):
+        shadowing = DectH264Env(seed=1, horizon=1800, route="stress-shadowing-outages")
+        self.assertEqual(shadowing._path_loss_offset_db(240), 8.0)
+        self.assertEqual(shadowing._path_loss_offset_db(260), 0.0)
+        uart = DectH264Env(seed=1, horizon=1800, route="stress-uart-congestion")
+        self.assertLess(uart._effective_uart_baud(60), uart.uart_baud)
+        recovery = DectH264Env(seed=1, horizon=1800, route="stress-decoder-recovery")
+        self.assertTrue(recovery._forced_radio_outage(88))
+        self.assertFalse(recovery._forced_radio_outage(91))
 
 
 if __name__ == "__main__":

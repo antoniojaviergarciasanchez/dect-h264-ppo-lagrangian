@@ -27,7 +27,7 @@
 
 \begin{document}
 
-\title{Budget-Aware Model-Predictive Reinforcement Learning for Embedded H.264 Video over DECT NR+}
+\title{Stress-Resilient Model-Predictive Reinforcement Learning for Embedded H.264 Video over DECT NR+}
 
 \author{Antonio-Javier~Garcia-Sanchez,~\IEEEmembership{Member,~IEEE,}
 Joan~Garcia~Haro,~\IEEEmembership{Member,~IEEE,}
@@ -38,7 +38,7 @@ and~Maria~Dolores~Perez~Guirao%
 \maketitle
 
 \begin{abstract}
-Infrastructure-independent video from mobile embedded platforms requires coordinated adaptation across the codec, local interfaces, decoder state, and radio link. Conventional bitrate-only controllers do not represent the burstiness and prediction dependencies of H.264/AVC, the bounded queues of a compact endpoint, or the discrete modulation, coding, and power choices of DECT New Radio Plus (DECT NR+). This paper presents a budget-aware model-predictive reinforcement learning controller for this cross-layer problem. A hardware-calibrated digital testbed models free-space operation up to 1~km, fixed-size H.264 records, record aggregation, bounded queues, decoder resynchronization, receiver output, and DECT NR+ modulation and coding schemes 0--4. The controller selects among 150 nominal actions derived from 28 video profiles spanning 80--240~kbit/s, 6--10~frame/s, group-of-pictures lengths of 3--15, MCS-dependent aggregation, two power choices, and explicit Instantaneous Decoder Refresh requests. At each 1-s epoch, a 6-s receding-horizon planner enforces instantaneous physical limits, accounts for the remaining episode budgets, and supplies a state-dependent action mask and logit bias to a recurrent Proximal Policy Optimization policy. Five independently trained policies are evaluated in 150 paired episodes on three strictly held-out dynamic routes. Relative to an equal-budget QARC-DECT baseline, the proposed controller raises mean PSNR-Y from 34.34 to 34.68~dB, reduces decoded-frame loss from 0.292\% to 0.184\%, reduces interruptions longer than 500~ms from 0.99 to 0.51 per 180~s, and increases jointly feasible episodes from 54.0\% to 87.3\%. These gains require 2.84~ms higher mean latency and 9.7\% more modeled RF output energy. The results demonstrate that explicit budget state and predictive cross-layer action guidance provide a substantially more reliable operating point than bitrate-only adaptation, although over-the-air policy deployment remains necessary.
+Infrastructure-independent video from mobile embedded platforms requires coordinated adaptation across the codec, local interfaces, decoder state, and radio link. Bitrate-only controllers cannot directly manage H.264/AVC prediction dependencies, bounded queues, record aggregation, or the discrete modulation, coding, and power choices of DECT New Radio Plus (DECT NR+); short benign evaluations may also hide the resulting continuity failures. This paper presents a budget-aware model-predictive reinforcement learning controller and a long-horizon stress methodology for this cross-layer problem. A hardware-calibrated digital testbed models free-space operation up to 1~km, fixed-size H.264 records, bounded queues, decoder resynchronization, receiver output, and DECT NR+ modulation and coding schemes 0--4. At each 1-s epoch, a 6-s planner screens and ranks 150 nominal actions spanning video rate, frame rate, group-of-pictures structure, MCS-compatible aggregation, transmit power, and explicit Instantaneous Decoder Refresh recovery, then guides a recurrent Proximal Policy Optimization policy. Five independently trained policies are tested against equal-budget QARC-DECT over six 1,800-s stress protocols, yielding 300 paired episodes and 150 modeled hours per method. The proposed controller raises mean PSNR-Y from 34.55 to 34.74~dB, reduces decoded-frame loss from 0.508\% to 0.351\%, reduces interruptions longer than 500~ms from 27.91 to 14.22 per hour, and increases jointly feasible episodes from 28.7\% to 72.0\%. Feasible 180-s window coverage rises from 44.7\% to 57.1\%. These gains require 28.0\% more modeled RF output energy and greater upper-tail queue pressure, while latency differences are not statistically resolved. The results show that cross-layer control provides a sustained continuity advantage over bitrate-only adaptation under heterogeneous modeled stress; over-the-air policy deployment remains necessary.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -48,29 +48,30 @@ DECT NR+, embedded video, H.264/AVC, model-predictive control, Proximal Policy O
 \section{Introduction}
 \label{sec:introduction}
 
-Wireless video supports aerial observation, field inspection, temporary monitoring, and mobile robotics where network infrastructure may be unavailable or undesirable. Wi-Fi and cellular systems provide mature multimedia stacks, but Wi-Fi typically depends on access-point or peer-to-peer provisioning in shared unlicensed spectrum, whereas cellular operation depends on operator coverage and managed infrastructure. DECT New Radio Plus (DECT NR+), standardized as DECT-2020 New Radio, supports self-hosted private communication, direct local links, and decentralized topologies~\cite{etsi2026dectnr,kovalchukov2022dectnr,perezguirao2022essentials}. These properties make it an attractive radio technology for compact mobile video platforms.
+Wireless video supports aerial observation, field inspection, temporary monitoring, and mobile robotics where network infrastructure may be unavailable or undesirable. Wi-Fi and cellular systems provide mature multimedia stacks, but Wi-Fi operates in shared unlicensed spectrum and generally requires access-point or peer-to-peer provisioning, whereas cellular operation depends on operator coverage and managed infrastructure. DECT New Radio Plus (DECT NR+), standardized as DECT-2020 New Radio, supports self-hosted private communication, direct local links, and decentralized topologies~\cite{etsi2026dectnr,kovalchukov2022dectnr,perezguirao2022essentials}. These properties make it an attractive radio technology for compact mobile video platforms.
 
-Embedded H.264/AVC communication over DECT NR+ is not governed by average radio throughput alone. Encoded picture size changes with scene complexity and prediction structure. A large Instantaneous Decoder Refresh (IDR) picture can create a short burst across the encoder output, Serial Peripheral Interface (SPI), radio-submission queue, receiver queue, and Universal Asynchronous Receiver/Transmitter (UART), even when the mean source rate is moderate. Loss is also stateful: an incomplete Network Abstraction Layer (NAL) unit must be discarded, and predictive pictures can remain undecodable until the next valid IDR picture. A controller must therefore account for quality, temporal dependencies, queue occupancy, output freshness, radio reliability, and energy jointly.
+Embedded H.264/AVC communication over DECT NR+ is not governed by average radio throughput alone. Encoded-picture size changes with scene complexity and prediction structure. A large Instantaneous Decoder Refresh (IDR) picture can create a burst across the encoder output, Serial Peripheral Interface (SPI), radio-submission queue, receiver queue, and Universal Asynchronous Receiver/Transmitter (UART), even when the mean source rate is moderate. Loss is also stateful: an incomplete Network Abstraction Layer (NAL) unit must be discarded, and predictive pictures may remain undecodable until a valid IDR picture arrives. Sustained operation can therefore fail through several distinct mechanisms, including radio attenuation, scene-complexity bursts, local-interface congestion, and delayed decoder resynchronization.
 
-This control problem differs from conventional adaptive bitrate (ABR) streaming. HTTP-based ABR selects among pre-encoded chunks and primarily manages playback quality, buffer occupancy, quality variation, and rebuffering~\cite{mao2017pensieve,huang2019comyco}. Real-time rate control operates closer to the encoder; QARC, for example, combines predicted visual quality with recent network observations to select a sending bitrate~\cite{huang2018qarc}. In the embedded DECT NR+ setting, however, bitrate is only one component of a feasible operating point. Group-of-pictures (GOP) length changes coding efficiency and error propagation; record aggregation and fixed-size transactions affect queue service; decoder recovery determines whether received data are useful; and discrete transmit power controls reliability and RF output energy. These variables cannot be represented adequately by a bitrate-only action.
+This setting differs from conventional adaptive bitrate (ABR) streaming. HTTP-based ABR selects among pre-encoded chunks and primarily manages playback quality, buffer occupancy, quality variation, and rebuffering~\cite{mao2017pensieve,huang2019comyco}. Real-time rate control operates closer to the encoder; QARC, for example, combines predicted visual quality with recent network observations to select a sending bitrate~\cite{huang2018qarc}. In an embedded DECT NR+ chain, however, bitrate is only one component of a feasible operating point. Group-of-pictures (GOP) length changes coding efficiency and error propagation; record aggregation and fixed-size transactions affect queue service; the modulation and coding scheme (MCS) and transmit power determine radio robustness; and decoder-recovery decisions determine whether received data are useful. A rate-only controller cannot express these coupled choices.
 
-Prior DECT NR+ research characterizes radio performance, industrial operation, and time-sensitive audio, while a professional HEVC demonstration establishes that high-quality video is possible with dedicated media equipment~\cite{penner2021urllc,wassmann2024industrial,duerre2024liveaudio,outters2025merci}. Separately, learned video controllers optimize bitrate or playback behavior, and constrained reinforcement learning (RL) methods typically enforce limits through expected cumulative costs. Such limits do not by themselves prevent a locally damaging action, and a purely instantaneous shield can still exhaust a finite latency, loss, or continuity allowance early in an episode~\cite{castellano2022budgets,lin2023realtimebudget,banerjee2024dynamic}. The open question addressed here is therefore cross-layer and budget dependent: can a learned controller exploit multiple H.264 rates and prediction structures, MCS levels, aggregation factors, and DECT NR+ power levels while preserving sufficient operating budget for future channel and scene changes?
+Prior DECT NR+ research characterizes radio performance, industrial operation, and time-sensitive audio, while a professional HEVC demonstration establishes that high-quality video is possible with dedicated media equipment~\cite{penner2021urllc,wassmann2024industrial,duerre2024liveaudio,outters2025merci}. Separately, learned video controllers optimize sending rate or playback behavior, and constrained reinforcement learning (RL) methods enforce limits through expected cumulative costs. Such limits do not necessarily prevent a locally damaging action, while a purely instantaneous shield can exhaust a finite latency, loss, or continuity allowance early in an episode~\cite{castellano2022budgets,lin2023realtimebudget,banerjee2024dynamic}. Moreover, short evaluations dominated by benign operating periods may conceal the value of codec-, queue-, radio-, and recovery-aware decisions. The unresolved question is therefore not merely whether cross-layer control can improve an average metric, but whether it can maintain decodable video during sustained, heterogeneous stress.
 
-We address this question with a budget-aware receding-horizon planner coupled to a recurrent policy. The action catalogue combines 28 curated video profiles, MCS indices 0--4, a distance-dependent minimum power or the next signalled power level, and explicit IDR-recovery actions. The video profiles span 80--240~kbit/s, 6--10~frame/s, GOP lengths of 3--15, and two nominal aggregation factors; aggregation is automatically reduced when required by the selected MCS payload ceiling. At each epoch, the planner forecasts application loss, latency, queue pressure, decoder continuity, quality, and RF energy over 6~s. It rejects actions that violate immediate physical limits, tightens admissibility according to the remaining episode budgets, and converts the resulting two-stage plan into a bounded logit bias. Recurrent Proximal Policy Optimization (PPO) then learns the long-horizon choice among the 16 highest-scoring admissible actions.
+We address this question with a budget-aware receding-horizon planner coupled to a recurrent policy. The action catalog combines 28 curated video profiles, MCS indices 0--4, a distance-dependent minimum power or the next signaled power level, and explicit IDR-recovery actions. The profiles span 80--240~kbit/s, 6--10~frame/s, GOP lengths of 3--15, and two nominal aggregation factors; aggregation is automatically reduced when required by the selected MCS payload ceiling. At each 1-s epoch, the planner forecasts application loss, latency, queue pressure, decoder continuity, quality, and RF energy over 6~s. It rejects actions that violate immediate physical limits, tightens admissibility according to the remaining operating budgets, and converts its two-stage forecast into a bounded logit bias. Recurrent Proximal Policy Optimization (PPO) then learns the longer-horizon choice among the 16 highest-scoring admissible actions.
 
-The comparison with QARC is deliberately controlled. QARC-DECT retains QARC's seven-channel state organization, quality-prediction input, convolutional actor--critic, and quality/rate/delay/smoothness objective~\cite{huang2018qarc,qarc2018code}. Its candidate rates span 80--240~kbit/s, its history is increased to eight samples, and it receives the same DECT NR+ link-budget margin. GOP, aggregation, MCS, and recovery remain fixed, whereas radio power follows the common minimum-margin rule. Both learned methods receive 327,680 environment interactions per seed and are evaluated on identical routes and random seeds. Planner-only and PPO-without-planner ablations isolate the respective contributions of predictive guidance and policy learning.
+The controller is evaluated under a deliberately demanding long-horizon protocol. Six fixed 1,800-s scenarios isolate range variation, excess attenuation, scene-complexity bursts, decoder-recovery events, UART congestion, and their combination in a mobile route. Five independently trained policies and ten evaluation seeds yield 300 paired episodes, or 150 modeled operating hours, per method. In addition to quality, loss, latency, and RF output energy, the analysis reports interruptions per hour, interruption duration, time to first interruption, decoder-resynchronization time, tail latency and queue pressure, and the fraction of rolling 180-s windows satisfying all operating limits. A nested capability study successively adds GOP adaptation, MCS-compatible aggregation, power control, and explicit IDR recovery to a rate-and-frame-rate controller.
+
+QARC-DECT provides the principal learned baseline. It retains QARC's seven-channel state organization, quality-prediction input, convolutional actor--critic, and quality/rate/delay/smoothness objective~\cite{huang2018qarc,qarc2018code}. Its candidate rates span 80--240~kbit/s, and it receives the same DECT NR+ link-budget margin. GOP, aggregation, MCS, and recovery remain fixed, whereas radio power follows the common minimum-margin rule. QARC-DECT and every nested controller receive 327,680 training interactions per seed and are tested on the same route definitions and evaluation seeds.
 
 The main contributions of this work are as follows:
 \begin{itemize}
 \item A sequential cross-layer model for embedded H.264-over-DECT NR+ communication that links NAL completeness, decoder synchronization, H264D/H4DX records, bounded queues, discrete radio power, latency, and RF output energy.
-\item A 150-action cross-layer catalogue that jointly exposes video rate, frame rate, GOP structure, MCS-compatible aggregation, radio robustness, and explicit IDR recovery while eliminating state-specific duplicate actions.
-\item A 6-s budget-aware model-predictive planner that combines hard physical screening, remaining-budget tests, two-stage lookahead, and transition costs to guide rather than replace the learned policy.
-\item A recurrent PPO controller whose observation includes four remaining-budget variables and whose categorical logits are conditioned by the planner, allowing long-horizon adaptation within a physically meaningful candidate set.
-\item An equal-budget, five-seed comparison against QARC-DECT and two matched ablations on 150 paired episodes from three strictly held-out dynamic routes, including paired bootstrap confidence intervals and an explicit account of quality, reliability, latency, and RF-energy trade-offs.
-\item A reproducible implementation containing the environment, configurations, training code, policy checkpoints, per-step outputs, paired statistical analysis, and figure-generation scripts.
+\item A budget-aware model-predictive recurrent PPO controller that jointly exposes video rate, frame rate, GOP structure, MCS-compatible aggregation, radio robustness, and explicit IDR recovery through a 150-action catalog.
+\item A reproducible 1,800-s stress protocol that separates six failure mechanisms and evaluates both aggregate performance and rare-event behavior over 150 modeled operating hours per method.
+\item A strictly nested capability study that quantifies the incremental value of temporal-structure adaptation, radio/aggregation control, power selection, and decoder-aware IDR recovery relative to rate and frame-rate adaptation.
+\item An equal-budget comparison with QARC-DECT across five training seeds and ten evaluation seeds, using paired bootstrap intervals and an explicit account of quality, reliability, tail latency, queue pressure, continuity, and RF-energy trade-offs.
 \end{itemize}
 
-The remainder of this paper is organized as follows. Section~\ref{sec:related} reviews DECT NR+ media, constrained H.264 communication, learned video adaptation, and budget-aware safe RL. Section~\ref{sec:system} describes the embedded chain and radio model. Section~\ref{sec:cmdp} presents the decision process, predictive planner, and recurrent PPO solution. Section~\ref{sec:method} defines the experimental protocol and baselines. Section~\ref{sec:results} reports the results and limitations, and Section~\ref{sec:conclusion} concludes the paper.
+The remainder of this paper is organized as follows. Section~\ref{sec:related} reviews DECT NR+ media, constrained H.264 communication, learned video adaptation, and budget-aware safe RL. Section~\ref{sec:system} describes the embedded chain and radio model. Section~\ref{sec:cmdp} presents the decision process, predictive planner, and recurrent PPO solution. Section~\ref{sec:method} defines the long-horizon protocol and baselines. Section~\ref{sec:results} reports the results, capability analysis, and limitations, and Section~\ref{sec:conclusion} concludes the paper.
 
 \section{Related Work}
 \label{sec:related}
@@ -95,7 +96,7 @@ Pensieve applies RL to chunk-based ABR, Comyco uses imitation learning with qual
 
 QARC is closer to the present problem because it controls real-time sending rate. It predicts the quality attainable at candidate rates and combines that vector with histories of sending rate, receive rate, delay gradient, loss, and frequency-domain receive-rate features. An actor--critic then selects the next rate using quality, delay, rate, and smoothness feedback~\cite{huang2018qarc}. The original method does not explicitly control GOP structure, decoder recovery, record aggregation, MCS, or radio power, nor does it expose an episode-level operating budget to the policy. Our controlled QARC-DECT adaptation retains bitrate as its learned action and uses the same minimum-margin radio-power rule as the proposed method; it therefore provides a credible rate-control baseline without being recast as an equivalent cross-layer controller.
 
-Large-scale deployment evidence further shows that learned streaming policies can underperform simpler controllers when their training environments omit operating tails~\cite{yan2020learning}. The present work mitigates, but does not eliminate, this risk through independent routes, multiple training seeds, paired evaluation, and explicit evidence limitations.
+Large-scale deployment evidence further shows that learned streaming policies can underperform simpler controllers when their training environments omit operating tails~\cite{yan2020learning}. This concern is especially relevant to predictive video because isolated losses can alter decoder state beyond the loss epoch. Aggregate quality-of-experience scores and short benign traces may therefore obscure differences in failure frequency, recovery time, and local queue saturation. The present work addresses this evaluation gap with six 1,800-s stress protocols, rolling-window feasibility, tail metrics, independent seeds, and a nested control-capability study. These measures expose model behavior under rare events but do not replace over-the-air validation.
 
 \subsection{Constrained, Budget-Aware, and Shielded Reinforcement Learning}
 
@@ -103,7 +104,7 @@ Constrained Markov decision processes (CMDPs) formalize reward maximization unde
 
 Shielding instead restricts the learner's available actions using prior knowledge or a model~\cite{alshiekh2018shielding,gu2022safe}. Dynamic model-predictive shielding extends this idea by reassessing admissibility as the state evolves~\cite{banerjee2024dynamic}. Work under partial observability further shows that recurrent policies and shields can be combined, although conservatism and model mismatch remain central concerns~\cite{carr2023partialshield}. Our method combines these ideas without claiming a formal safety guarantee: it adds the remaining loss, latency, queue, and continuity budgets to the observation, screens immediate physical violations, and uses a receding-horizon model to guide recurrent PPO~\cite{schulman2017ppo}. Unlike a conventional shield, the planner supplies both an admissibility mask and graded action preferences. Unlike pure model-predictive control, the recurrent policy can learn longer-horizon choices not represented by the two-stage forecast.
 
-In summary, prior work separately establishes DECT NR+ radio and media feasibility, codec-aware H.264 delivery, learned rate adaptation, and constrained RL. The research gap is their integration: existing methods do not jointly adapt H.264 rate, temporal structure, frame rate, aggregation, MCS, power, and recovery while explicitly tracking the finite operating budget of the local interfaces and decoder. This is the scope of the proposed controller.
+In summary, prior work separately establishes DECT NR+ radio and media feasibility, codec-aware H.264 delivery, learned rate adaptation, and constrained RL. The research gap is their integration and sustained evaluation: existing methods do not jointly adapt H.264 rate, temporal structure, frame rate, aggregation, MCS, power, and recovery while explicitly tracking the finite operating budget of the local interfaces and decoder. Nor do they isolate the marginal value of these decisions under the heterogeneous stresses represented here. This is the scope of the proposed controller and evaluation protocol.
 
 \section{Embedded Chain and Calibrated Model}
 \label{sec:system}
@@ -196,7 +197,7 @@ The initial campaign contains
 16\times9\times5\times16\times2\times3=69{,}120
 \label{eq:campaign}
 \end{equation}
-60-s episodes: 16 video configurations, distances of 5, 10, 20, 50, 100, 200, 500, 750, and 1000~m, MCS~0--4, all 16 signalled power levels from $-40$ to 23~dBm, static and dynamic scenes, and three repetitions. A campaign point is operational when decoded-frame loss is at most 5\%, mean latency is at most 600~ms, and no more than one interruption longer than 500~ms occurs per 60~s.
+60-s episodes: 16 video configurations, distances of 5, 10, 20, 50, 100, 200, 500, 750, and 1000~m, MCS~0--4, all 16 signaled power levels from $-40$ to 23~dBm, static and dynamic scenes, and three repetitions. A campaign point is operational when decoded-frame loss is at most 5\%, mean latency is at most 600~ms, and no more than one interruption longer than 500~ms occurs per 60~s.
 
 Fig.~\ref{fig:screening} summarizes the dynamic reference configuration. For this comparatively demanding operating point, MCS~0--3 fail at least one application criterion because their smaller payload limits increase segmentation and local-interface pressure. MCS~4 reaches 500~m at 10~dBm, 750~m at 13~dBm, and the 1-km campaign boundary from 16~dBm. At 1~km, increasing power from 10 to 16~dBm reduces decoded-frame loss from 8.4\% to 0.8\% and raises decoded rate from 7.42 to 8.03~frame/s. Increasing power beyond 16~dBm leaves decoded performance nearly unchanged while RF output energy rises from 20.60 to 103.27~mJ/Mbit at 23~dBm. This screening identifies the radio and application limits; it does not fix MCS~4 for lower-rate adaptive profiles.
 
@@ -207,7 +208,7 @@ Fig.~\ref{fig:screening} summarizes the dynamic reference configuration. For thi
 \label{fig:screening}
 \end{figure*}
 
-The final controller retains all five MCS indices and combines them with the 28 curated video profiles summarized in Table~\ref{tab:profiles}. The profiles span conservative recovery points and quality-oriented operating points. For each MCS, the effective H4DX aggregation is capped by its modeled payload ceiling: MCS~0--4 can aggregate at most 1, 3, 5, 7, and 10 H264D records, respectively. Each ordinary action pairs a valid profile--MCS combination with either the minimum signalled power meeting an 11.5-dB margin or the next power level. Twelve additional actions request an immediate IDR picture with conservative profiles. The resulting catalogue contains 150 nominal categorical actions; duplicates caused by power saturation are removed by the state-dependent mask.
+The final controller retains all five MCS indices and combines them with the 28 curated video profiles summarized in Table~\ref{tab:profiles}. The profiles span conservative recovery points and quality-oriented operating points. For each MCS, the effective H4DX aggregation is capped by its modeled payload ceiling: MCS~0--4 can aggregate at most 1, 3, 5, 7, and 10 H264D records, respectively. Each ordinary action pairs a valid profile--MCS combination with either the minimum signaled power meeting an 11.5-dB margin or the next power level. Twelve additional actions request an immediate IDR picture with conservative profiles. The resulting catalog contains 150 nominal categorical actions; duplicates caused by power saturation are removed by the state-dependent mask.
 
 \begin{table}[!t]
 \centering
@@ -246,7 +247,7 @@ P_q(t)=\max\left\{
 \end{equation}
 Thus, $P_q(t)=0$ means that all queues are empty, whereas $P_q(t)=1$ means that at least one queue is full.
 
-Let $B_j$ be the episode allowance for cost $j$, $C_j(t)=\sum_{\tau=0}^{t-1}c_\tau^j$ the cost already consumed, and $T=180$ the episode length. The normalized remaining-budget feature is
+Let $B_j$ be the episode allowance for cost $j$, $C_j(t)=\sum_{\tau=0}^{t-1}c_\tau^j$ the cost already consumed, and $T$ the episode length. Here, $T=180$ during training and $T=1{,}800$ during long-horizon evaluation. The normalized remaining-budget feature is
 \begin{equation}
 \beta_j(t)=\mathrm{clip}\!\left(
 \frac{B_j-C_j(t)}{B_j}\frac{T}{T-t},-3,3\right).
@@ -263,12 +264,12 @@ Each action selects a video profile $u$, MCS $m$, power offset $\delta$, and opt
 a_t=(u_t,m_t,\delta_t,\iota_t),\qquad \delta_t,\iota_t\in\{0,1\}.
 \label{eq:action}
 \end{equation}
-For the current distance, the base power is the lowest signalled value that satisfies the MCS-specific threshold plus an 11.5-dB margin:
+For the current distance, the base power is the lowest signaled value that satisfies the MCS-specific threshold plus an 11.5-dB margin:
 \begin{equation}
 P_t^{\mathrm{base}}(m)=\min\{P\in\mathcal{P}:\bar{\gamma}(d_t,P)\ge\theta_m+11.5\},
 \label{eq:basepower}
 \end{equation}
-where $\mathcal{P}=\{0,4,7,10,13,16,19,21,23\}$~dBm. Offset zero uses $P_t^{\mathrm{base}}(m)$ and offset one uses the next signalled level.
+where $\mathcal{P}=\{0,4,7,10,13,16,19,21,23\}$~dBm. Offset zero uses $P_t^{\mathrm{base}}(m)$ and offset one uses the next signaled level.
 
 \subsection{Queue, Decoder, and Energy Dynamics}
 
@@ -303,7 +304,7 @@ The controller maximizes discounted utility subject to episode-level operating b
 \mathrm{s.t.}\quad &\mathbb{E}\!\left[\frac{1}{T}\sum_{t=0}^{T-1}c_t^j\right]\le d_j.
 \label{eq:cmdp}
 \end{align}
-The evaluation budgets are 0.5\% mean decoded-frame loss, 459~ms mean latency, 0.2\% picture-level queue overload, and at most one interruption longer than 500~ms per episode. The reward used to rank physically admissible behavior is
+The operating budgets are 0.5\% mean decoded-frame loss, 459~ms mean latency, 0.2\% picture-level queue overload, and at most $T/180$ interruptions longer than 500~ms per episode. The reward used to rank physically admissible behavior is
 \begin{equation}
 \begin{split}
 r_t={}&7\widetilde{Q}_t+0.7\widetilde{F}_t+0.5e^{-L_t/600}
@@ -363,41 +364,55 @@ with $\rho_t=\pi_\theta^{\mathrm{MP}}(a_t|O_t)/\pi_{\theta_{\mathrm{old}}}^{\mat
 
 \subsection{Sequential Environment and Evidence Status}
 
-The calibration campaign and RL episodes are generated by a version-controlled digital testbed with seeded picture sizes and correlated SNR perturbations around the free-space mean. The model is anchored to the embedded chain's measured record sizes, 700-byte MCS-4 application limit, 2.1-ms request pacing, 921600-baud UART, queue capacities, and static/dynamic bitrate and PSNR-Y operating points. Lower-MCS payload limits follow the spectral-efficiency scaling described in Section~\ref{sec:system}. The resulting policy episodes are model-generated observations, not over-the-air policy measurements. Their purpose is reproducible controller design before firmware deployment.
+The calibration campaign and RL episodes are generated by a version-controlled digital testbed with seeded encoded-picture sizes and correlated SNR perturbations around the free-space mean. The model is anchored to the embedded chain's measured record sizes, 700-byte MCS-4 application limit, 2.1-ms request pacing, 921600-baud UART, queue capacities, and static/dynamic bitrate and PSNR-Y operating points. Lower-MCS payload limits follow the spectral-efficiency scaling described in Section~\ref{sec:system}. The policy results are therefore model-generated rather than over-the-air measurements. Their purpose is reproducible controller development and stress testing before firmware deployment.
 
-During RL training, distance follows smoothed random targets between 5~m and 1~km. Scene complexity follows a broadly randomized process with target changes every ten epochs. The SNR process adds 2-dB correlated shadowing and 0.9-dB fast variation. Development routes, seeds, and pilot sweeps are kept separate from the three final trajectories and ten final evaluation seeds.
+Training uses 180-s episodes on a randomized stress route. Distance follows smoothed random targets between 5~m and 1~km, and scene-complexity targets change every ten epochs. The SNR process adds 2-dB correlated shadowing and 0.9-dB fast variation. Trace-defined training events introduce temporary 3--5.5-dB excess attenuation, a 28\% UART service reduction, and isolated radio outages. The held-out stress routes, event schedules, and evaluation seeds are not used for policy optimization.
 
-\subsection{Training and Final Evaluation}
+\subsection{Policy Training}
 
-PPO uses eight parallel environments, 128 steps per rollout, 320 updates, and 327,680 environment interactions per seed. Generalized advantage estimation uses $\gamma=0.99$ and $\lambda=0.95$. The clip ratio is 0.2, the learning rate is $2.5\times10^{-4}$, and each rollout receives four minibatch epochs with batches of 512. The entropy and value-loss coefficients are 0.012 and 0.5. Five independent policies use training seeds 101, 202, 303, 404, and 505.
+PPO uses eight parallel environments, 128 steps per rollout, 320 updates, and 327,680 environment interactions per seed. Generalized advantage estimation uses $\gamma=0.99$ and $\lambda=0.95$. The clip ratio is 0.2, the learning rate is $2.5\times10^{-4}$, and each rollout receives four minibatch epochs with batches of 512. The entropy and value-loss coefficients are 0.012 and 0.5. Five independent policies use training seeds 101, 202, 303, 404, and 505. QARC-DECT and every capability variant receive the same seeds, number of interactions, stress distribution, and evaluation protocol.
 
-After all design choices are fixed, testing uses three new 180-s dynamic routes: an asymmetric climb toward 1~km, an offset orbital pattern with a central complexity burst, and an outbound-and-return trajectory with three motion bursts. None of their deterministic route functions or random seeds is used for action selection, tuning, or training. Ten evaluation seeds (3101--3110) are crossed with the five policy-training seeds, producing 150 paired episodes per method and 27,000 decision epochs. Episode-level comparisons use paired bootstrap resampling with 10,000 replicates and report 95\% confidence intervals.
+\subsection{Long-Horizon Stress Protocol}
 
-The accompanying repository contains the environment, configurations, training scripts, checkpoints, per-step outputs, episode summaries, paired analysis, and figure-generation code~\cite{garciasanchez2026rlcode}.
+Testing extends the episode horizon by a factor of ten, from 180 to 1,800~s, without further training. The loss, latency, and queue-rate limits remain 0.5\%, 459~ms, and 0.2\%, respectively; the continuity allowance scales from one to ten interruptions longer than 500~ms per episode. Six deterministic protocols exercise complementary failure mechanisms:
+\begin{itemize}
+\item \emph{Range sweep}: repeated triangular trajectories between 50~m and 1~km under continuously varying scene complexity.
+\item \emph{RF attenuation}: operation between 100 and 950~m with recurring 3-, 5-, and 8-dB excess-loss events lasting 3, 6, and 12~s.
+\item \emph{Scene bursts}: 35-s high-complexity intervals every 180~s at moderate, time-varying range.
+\item \emph{Decoder recovery}: one- or two-second radio outages every 180~s, intended to expose loss propagation and resynchronization behavior.
+\item \emph{UART congestion}: recurring service reductions to 65\% and 80\% of the nominal UART rate for 45 and 32~s.
+\item \emph{Mixed mobile}: a 80--980-m mobile trajectory combining scene bursts, 3.5--6-dB excess loss, 28\% UART reductions, and isolated radio outages.
+\end{itemize}
 
-\subsection{Baselines and Controlled Scope}
+Ten evaluation seeds (4101--4110) are crossed with the five training seeds and six routes. This design produces 300 paired episodes, 540,000 decision epochs, and 150 modeled operating hours per method. Across the six methods, the campaign comprises 1,800 episodes and 900 modeled hours. The same route definitions and seed identifiers are used for every method. Uncertainty is estimated with a paired two-stage hierarchical bootstrap: each of 10,000 replicates first resamples the five trained policies and then resamples the 60 matched route--evaluation-seed episodes within each selected policy. Reported intervals are the 2.5th and 97.5th percentiles. This procedure avoids treating repeated tests of one trained policy as independent policy replicates.
 
-QARC-DECT is a PyTorch reimplementation informed by the published method and public code, not an execution of the original TensorFlow/TFLearn deployment~\cite{huang2018qarc,qarc2018code}. It uses a 1-s slot, seven state channels, an eight-sample history, two 64-filter two-dimensional convolutional layers, and eight rate actions $\{80,100,120,140,160,180,210,240\}$~kbit/s. The seventh channel contains predicted normalized PSNR-Y for these candidates. GOP remains three, frame rate remains 10~frame/s, aggregation remains ten records, and MCS remains four. Transmit power is the lowest signalled value that meets the common 11.5-dB margin. QARC-DECT receives the same 327,680-interaction budget as the proposed policy, and its reward retains normalized quality, sending rate, latency, delay gradient, and quality smoothness.
+In addition to PSNR-Y, decoded frame rate, frame loss, mean latency, and RF output energy, the analysis reports interruption count and duration per hour, time to first interruption, decoder-resynchronization time, and the 95th and 99th percentiles of latency and queue pressure. A rolling 180-s window is jointly feasible when frame loss is at most 0.5\%, mean latency is at most 459~ms, queue-overload rate is at most 0.2\%, and no more than one interruption occurs. The feasible-window fraction reveals locally concentrated failures that can be hidden by episode means.
 
-Two matched ablations separate the contributions of model-predictive guidance and policy learning. \emph{Planner only} chooses the highest-scoring action from (\ref{eq:plannerscore}) at every epoch without a neural policy. \emph{PPO without planner} uses the same 29-feature history, 150-action catalogue, reward, architecture, interaction budget, and training seeds as the proposed method, but applies only the structural duplicate and decoder-recovery mask. It receives neither the physical/budget mask nor the planner logit bias. Table~\ref{tab:scope} summarizes the comparison.
+The accompanying repository contains the environment, configurations, training scripts and logs, episode summaries, representative traces, paired analysis, and figure-generation code~\cite{garciasanchez2026rlcode}.
+
+\subsection{QARC-DECT and Nested Capability Study}
+
+QARC-DECT is a PyTorch reimplementation informed by the published method and public code, not an execution of the original TensorFlow/TFLearn deployment~\cite{huang2018qarc,qarc2018code}. It uses a 1-s slot, seven state channels, an eight-sample history, two 64-filter two-dimensional convolutional layers, and eight rate actions $\{80,100,120,140,160,180,210,240\}$~kbit/s. The seventh channel contains predicted normalized PSNR-Y for these candidates. GOP remains three, frame rate remains 10~frame/s, aggregation remains ten records, and MCS remains four. Transmit power is the lowest signaled value that meets the common 11.5-dB margin. Its reward retains normalized quality, sending rate, latency, delay gradient, and quality smoothness.
+
+The capability study uses five strictly nested action masks with the same recurrent PPO architecture and planner. The first controller adapts rate and frame rate while fixing GOP, MCS, aggregation, power rule, and recovery behavior. Each subsequent level adds exactly one cross-layer capability, as summarized in Table~\ref{tab:scope}. The comparison isolates the value of broader control authority from differences in optimizer, state, reward, training budget, or test data.
 
 \begin{table*}[!t]
 \centering
-\caption{Control scope of the proposed method and principal baselines.}
+\caption{Control scope of QARC-DECT and the nested capability study. A check mark denotes a learned decision variable.}
 \label{tab:scope}
 \small
-\begin{tabularx}{\textwidth}{lYYYY}
+\begin{tabular}{lccccccc}
 \toprule
-Aspect & QARC-DECT & Planner only & PPO without planner & Proposed MP-PPO \\
+Method & Actions & Rate/FPS & GOP & MCS/aggregation & Power & Explicit IDR \\
 \midrule
-State & QARC history and quality vector & Current model and budgets & Eight 29-feature observations & Eight 29-feature observations \\
-Video action & Eight bitrates; other variables fixed & 28 cross-layer profiles & 28 cross-layer profiles & 28 cross-layer profiles \\
-Radio action & MCS~4; rule-based power & MCS~0--4 and two power choices & MCS~0--4 and two power choices & MCS~0--4 and two power choices \\
-Decision rule & Learned actor--critic & 6-s planner argmax & Recurrent PPO & Planner-guided recurrent PPO \\
-Budget handling & None in learned state & Explicit remaining budgets & Reward deficit only & State, mask, forecast penalty, and reward \\
-Interactions per seed & 327,680 & Not applicable & 327,680 & 327,680 \\
+QARC-DECT & 8 & Rate only & -- & -- & Rule & -- \\
+Rate + FPS & 6 & $\checkmark$ & -- & -- & Rule & -- \\
++ GOP & 20 & $\checkmark$ & $\checkmark$ & -- & Rule & -- \\
++ MCS/aggregation & 69 & $\checkmark$ & $\checkmark$ & $\checkmark$ & Rule & -- \\
++ power & 138 & $\checkmark$ & $\checkmark$ & $\checkmark$ & $\checkmark$ & -- \\
+Full controller & 150 & $\checkmark$ & $\checkmark$ & $\checkmark$ & $\checkmark$ & $\checkmark$ \\
 \bottomrule
-\end{tabularx}
+\end{tabular}
 \end{table*}
 
 \section{Results and Discussion}
@@ -405,83 +420,102 @@ Interactions per seed & 327,680 & Not applicable & 327,680 & 327,680 \\
 
 \subsection{Training Behavior}
 
-Fig.~\ref{fig:training} summarizes training over the five seeds. The reward and PSNR-Y trajectories remain bounded across 327,680 interactions, while final policy entropy ranges from 1.31 to 1.46. The policy therefore retains several viable choices instead of collapsing to one action. The planner exposes approximately 15 of its top-ranked candidates per training epoch on average, with the exact count changing when physical, budget, duplicate-action, or decoder-recovery tests remove a candidate.
+Fig.~\ref{fig:training} summarizes training of the full controller over five seeds. Mean reward increases modestly from 3.599 in the first quarter to 3.657 in the final quarter, while mean PSNR-Y changes from 33.84 to 33.86~dB. The final policy entropies range from 1.05 to 1.32, indicating that the actor retains several admissible choices rather than collapsing to one action. The planner exposes 10.9 actions per epoch on average; the count changes when physical, budget, duplicate-action, or decoder-recovery tests remove candidates. These curves show stable optimization, but final claims are based on the independent long-horizon campaign rather than training reward.
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=\textwidth]{budgeted_training_convergence.pdf}
-\caption{Training behavior of budget-aware model-predictive PPO over five seeds. Lines are four-update moving means and shaded regions are 95\% confidence intervals across seeds.}
+\includegraphics[width=\textwidth]{long_training_convergence.pdf}
+\caption{Training behavior of the full model-predictive PPO controller over five seeds. Lines are 20-update moving means; shaded regions are 95\% Student-$t$ intervals across policy seeds.}
 \label{fig:training}
 \end{figure*}
 
 \subsection{Aggregate Performance Against QARC-DECT}
 
-Table~\ref{tab:main_results} and Fig.~\ref{fig:aggregate} aggregate the 150 paired final episodes. The proposed controller reaches 34.68~dB PSNR-Y, compared with 34.34~dB for QARC-DECT. The paired increase is 0.339~dB (95\% bootstrap CI: 0.302--0.373~dB). Decoded rate increases by 0.009~frame/s (95\% CI: 0.005--0.012~frame/s).
+Table~\ref{tab:long-main} aggregates 300 paired 1,800-s episodes per method. The full controller attains 34.74~dB PSNR-Y, compared with 34.55~dB for QARC-DECT. The paired gain is 0.194~dB (95\% hierarchical-bootstrap confidence interval (CI): 0.039--0.357~dB). Mean decoded-frame loss falls from 0.508\% to 0.351\%, a 30.9\% relative reduction and a paired decrease of 0.157 percentage points (95\% CI: 0.122--0.189). Both effects remain resolved after treating the five training seeds as independent policy clusters.
 
-Reliability and continuity improve concurrently. Mean decoded-frame loss falls from 0.292\% to 0.184\%, a 36.8\% relative reduction and a paired reduction of 0.107 percentage points (95\% CI: 0.058--0.156). Interruptions longer than 500~ms fall from 0.99 to 0.51 per 180~s, a 48.0\% relative reduction; the paired difference is $-0.473$ (95\% CI: $-0.667$ to $-0.273$). Most importantly, the fraction of episodes satisfying all four budgets rises from 54.0\% to 87.3\%. The paired increase is 33.3 percentage points (95\% CI: 24.0--42.7), which is both statistically resolved and operationally larger than the quality change alone.
+The larger difference is in continuity. Interruptions longer than 500~ms decrease from 27.91 to 14.22 per hour, a 49.0\% relative reduction. The paired decrease is 13.69 interruptions/h (95\% CI: 11.36--15.86). Interruption duration falls from 20.35 to 13.08~s/h, and the mean time to the first interruption increases from 132.0 to 255.3~s. The fraction of rolling 180-s windows meeting all four limits rises from 44.7\% to 57.1\%, a paired gain of 12.4 percentage points (95\% CI: 4.9--20.1). Complete-episode feasibility increases more sharply, from 28.7\% to 72.0\% (paired gain: 43.3 percentage points; 95\% CI: 31.0--55.0).
 
-These gains are not free. Mean latency increases from 454.65 to 457.49~ms, with a paired difference of 2.84~ms (95\% CI: 2.32--3.34~ms). RF output energy increases from 7.45 to 8.17~mJ/Mbit, a 9.7\% increase and a paired difference of 0.721~mJ/Mbit (95\% CI: 0.594--0.860). The proposed controller therefore offers a more reliable joint operating point rather than metric-by-metric dominance.
+The controller does not dominate every resource metric. Mean latency is 458.53~ms rather than 457.18~ms, while P99 latency is 484.73 rather than 483.13~ms. Neither difference is statistically resolved by the hierarchical bootstrap. P99 queue pressure rises from 0.028 to 0.053, and modeled RF output energy rises from 7.11 to 9.09~mJ/Mbit, a 28.0\% increase. The result is therefore a reliability-oriented operating point that spends additional radio energy and queue headroom, not metric-by-metric superiority.
 
-\input{../results/budgeted_main_results_table.tex}
-\input{../results/budgeted_paired_results_table.tex}
+\input{../results/long_horizon_main_table.tex}
+\input{../results/long_horizon_paired_table.tex}
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=\textwidth]{budgeted_aggregate_comparison.pdf}
-\caption{Mean performance on the three strictly held-out routes. Error bars show 95\% confidence intervals across episodes. The dashed latency line is the 459-ms episode budget. MP-PPO improves joint feasibility and continuity relative to QARC-DECT; PPO without planner attains higher PSNR-Y by violating latency and reliability budgets more often.}
-\label{fig:aggregate}
+\includegraphics[width=\textwidth]{long_scenario_comparison.pdf}
+\caption{QARC-DECT and the full controller on six 1,800-s stress protocols. Points are means; error bars are 95\% Student-$t$ intervals across the five independently trained policies. Decoder-recovery windows fail the strict joint criterion for both methods because the protocol injects recurrent outages.}
+\label{fig:scenarios}
 \end{figure*}
 
-\subsection{Planner and Policy Ablations}
+\subsection{Incremental Value of Cross-Layer Capabilities}
 
-Planner only reaches 34.72~dB, 0.044~dB above MP-PPO, and consumes 3.8\% less RF output energy. It is nevertheless less reliable: loss increases from 0.184\% to 0.255\%, interruptions increase from 0.51 to 0.73, and feasibility falls from 87.3\% to 76.7\%. In paired tests, MP-PPO improves feasibility by 10.7 percentage points (95\% CI: 2.7--18.0), reduces loss by 0.070 percentage points, and removes 0.22 interruptions per episode. These results identify a genuine contribution from the learned recurrent policy beyond deterministic planner scoring.
+Fig.~\ref{fig:capability} separates the effect of each added decision variable. The rate-and-frame-rate controller already reduces interruptions from 27.91 to 23.07/h and raises feasible-window coverage from 44.7\% to 56.8\% relative to QARC-DECT, but its PSNR-Y is 0.285~dB lower. Adding GOP adaptation recovers 0.159~dB (95\% CI: 0.099--0.219) but increases loss by 0.049 percentage points and interruptions by 1.57/h. Longer prediction structures therefore improve coding quality while increasing vulnerability to incomplete references.
 
-PPO without planner reaches the highest PSNR-Y, 34.93~dB, but only 16.7\% of its episodes satisfy all budgets. It records 0.322\% loss, 465.49~ms mean latency, 0.80 interruptions, and 10.82~mJ/Mbit. Relative to this ablation, the complete method sacrifices 0.25~dB while reducing mean latency by 8.00~ms, RF output energy by 24.5\%, and loss by 0.138 percentage points; feasibility increases by 70.7 percentage points. The planner is therefore not an ornamental action filter: it prevents an unconstrained quality-seeking policy from spending the latency, reliability, and energy allowances too aggressively.
+Adding MCS and MCS-compatible aggregation reverses part of this reliability penalty. Relative to the preceding level, it reduces loss by 0.033 percentage points, interruptions by 2.29/h, and RF output energy by 0.595~mJ/Mbit; all three hierarchical CIs exclude zero. The price is 1.74~ms additional mean latency and higher P99 queue pressure. These results support explicit control of radio robustness and application-unit size rather than treating DECT NR+ as a rate-limited channel alone.
 
-\subsection{Learned Cross-Layer Response}
-
-The proposed policy uses several dimensions of the action catalogue. Target rates of 80, 100, 120, 140, 160, and 180~kbit/s account for 1.6\%, 12.9\%, 7.0\%, 27.0\%, 39.6\%, and 11.9\% of final actions, respectively. GOP lengths of 3, 6, and 9 account for 26.6\%, 41.3\%, and 32.1\%; profiles above 180~kbit/s and GOP 15 are screened out on the held-out routes by the planner. MCS~1--4 account for 0.4\%, 7.1\%, 17.7\%, and 74.8\%. Their effective aggregation factors are correspondingly 3, 5, 7, and 10 records. Explicit IDR requests constitute 0.63\% of epochs and are concentrated around recovery states.
-
-Fig.~\ref{fig:actions} shows that the learned response is not reducible to bitrate adaptation. The policy changes temporal structure and radio efficiency while the planner limits the resulting queue and reliability costs. Mean transmit power is 8.66~dBm for MP-PPO and 8.48~dBm for QARC-DECT; the modest power increase contributes to lower loss but does not by itself explain the different GOP, MCS, and recovery behavior.
+Power control produces the largest single continuity gain. It raises PSNR-Y by 0.287~dB, reduces loss by 0.082 percentage points and interruptions by 6.06/h, and increases episode feasibility by 19.7 percentage points. This improvement costs 2.47~mJ/Mbit in RF output energy and increases P99 queue pressure by 0.010. Finally, explicit IDR recovery reduces loss by a further 0.026 percentage points and interruptions by 2.07/h, shortens mean and P95 resynchronization by 44 and 62~ms, respectively, and raises episode feasibility by 5.7 percentage points. The confidence intervals for all five effects exclude zero. Its changes in PSNR-Y, P99 latency, queue pressure, feasible-window coverage, and RF energy are not statistically resolved. Thus, IDR control contributes specifically to recovery and continuity rather than average visual quality.
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=\textwidth]{budgeted_action_distribution.pdf}
-\caption{Action distribution of the proposed controller over 27,000 held-out decision epochs. MCS-dependent payload ceilings map MCS~1--4 to effective aggregation factors of 3, 5, 7, and 10 records in these episodes.}
-\label{fig:actions}
+\includegraphics[width=0.90\textwidth]{long_capability_ladder.pdf}
+\caption{Nested capability study over the complete long-horizon campaign. QARC-DECT is separated by the dotted line because it is a distinct actor--critic baseline; the connected points are strictly nested planner-guided PPO action spaces. Error bars are 95\% Student-$t$ intervals across policy seeds.}
+\label{fig:capability}
 \end{figure*}
 
-Fig.~\ref{fig:trace} shows one asymmetric-climb episode. MP-PPO adapts bitrate, GOP, and MCS as distance and scene complexity evolve, whereas QARC-DECT changes bitrate with GOP and MCS fixed. Crosses mark epochs with nonzero decoded-frame loss. The example is illustrative; all numerical comparisons use the complete paired set.
+\subsection{Rare Events and Decoder Recovery}
+
+The empirical distributions in Fig.~\ref{fig:distributions} show that the aggregate improvements are not caused by a few outliers. Median interruption rate falls from 26 to 12/h, and its 90th percentile falls from 44 to 24/h. Median feasible-window coverage rises from 49.9\% to 66.9\%. The mass at zero feasible coverage corresponds to the deliberately severe decoder-recovery route, on which recurrent forced outages make the joint 180-s loss criterion unattainable for both methods.
+
+QARC-DECT has a shorter event-conditioned mean resynchronization time than the full controller (0.529 versus 0.639~s) because it always uses the shortest tested GOP. This does not contradict the continuity result: the full controller experiences 49.0\% fewer interruptions overall while sometimes selecting longer GOPs for coding efficiency. A controlled comparison with the otherwise identical power-enabled variant isolates the contribution of explicit recovery: IDR requests reduce mean and P95 resynchronization by 44 and 62~ms, respectively, and reduce interruptions by 2.07/h.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{long_reliability_distributions.pdf}
+\caption{Episode-level empirical distributions over 300 long-horizon episodes per method. Lower interruption rates and higher feasible-window coverage are preferable.}
+\label{fig:distributions}
+\end{figure}
+
+Fig.~\ref{fig:recoverytrace} illustrates one decoder-recovery episode. QARC-DECT holds its selected bitrate near 140~kbit/s and relies on the fixed three-picture GOP for passive recovery. The full controller changes rate and explicitly requests an IDR picture after loss of decoder synchronization. Across all routes, such requests occur in 0.41\% of decision epochs. They do not remove the forced outage itself, but the comparison with the otherwise identical power-enabled controller shows that they reduce subsequent interruptions and recovery delay. The trace is explanatory; all effect sizes are computed from the complete paired campaign.
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=0.90\textwidth]{budgeted_holdout_trace.pdf}
-\caption{Representative 180-s asymmetric-climb route. MP-PPO adapts target bitrate, GOP, and MCS; QARC-DECT adapts bitrate with GOP fixed at three and MCS fixed at four. Crosses in the latency panel mark epochs with nonzero decoded-frame loss.}
-\label{fig:trace}
+\includegraphics[width=0.86\textwidth]{long_recovery_trace.pdf}
+\caption{Representative 1,800-s decoder-recovery route. Shaded vertical bands mark forced radio outages. The panels show range, selected rate, 10-s moving frame loss, and decoder synchronization; vertical ticks identify explicit IDR requests.}
+\label{fig:recoverytrace}
 \end{figure*}
 
 \subsection{Route Dependence}
 
-The quality gain over QARC-DECT is positive on every final route: 0.37~dB on the asymmetric climb, 0.23~dB on the offset orbit, and 0.42~dB on the return-with-bursts route. Feasibility changes from 46\% to 94\%, 40\% to 82\%, and 76\% to 86\%, respectively. Loss is lower on all three routes, and the largest continuity improvement occurs on the asymmetric climb, where interruptions fall from 1.24 to 0.46. RF energy rises by 6.8\%, 8.0\%, and 14.0\%, respectively. The variation across trajectories confirms that the aggregate advantage is not produced by one favorable route, while also exposing the stronger energy cost during the return trajectory.
+Fig.~\ref{fig:scenarios} confirms that continuity improves under every stress mechanism. Relative to QARC-DECT, interruptions decrease by 9.20/h on the range sweep, 17.24/h under RF attenuation, 9.84/h during scene bursts, 23.44/h on the decoder-recovery route, 11.12/h under UART congestion, and 11.28/h on the mixed route; every route-level hierarchical CI excludes zero. Loss also decreases significantly on all six routes.
+
+Quality is more context dependent. The full controller gains 0.36, 0.31, 0.52, and 0.35~dB on the range, attenuation, scene-burst, and mixed routes, respectively. The UART difference is unresolved, while PSNR-Y decreases by 0.33~dB on the decoder-recovery route. In that route, the controller favors conservative recovery actions: loss falls from 1.218\% to 0.826\% and interruptions from 48.96 to 25.52/h, but RF output energy rises from 7.08 to 12.17~mJ/Mbit. Neither method satisfies the rolling joint criterion because the imposed outage recurrence is intentionally harsher than the 0.5\% loss budget. This case makes the trade-off explicit rather than allowing favorable routes to dominate the aggregate.
+
+Episode feasibility rises from 58\% to 98\% on the range sweep, from 34\% to 98\% under RF attenuation, from 52\% to 98\% during scene bursts, from 24\% to 96\% under UART congestion, and from 4\% to 42\% on the mixed route. Both methods remain at 0\% on the decoder-recovery route. The improvement is therefore broad but not sufficient to make an intentionally infeasible outage schedule feasible.
 
 \subsection{Limitations and Required Hardware Validation}
 \label{subsec:limitations}
 
 The evidence remains bounded by the hardware-calibrated digital testbed. The free-space model excludes ground reflection, diffraction, airframe shadowing, antenna-orientation changes, polarization mismatch, Doppler, external interference, and regulatory duty-cycle effects. Training includes stochastic SNR variation, but that process is an assumption rather than a measured drone channel. The BLER thresholds, 7-dB noise figure, MCS-dependent payload scaling, encoder behavior outside the anchored operating point, and queue-service timing require hardware confirmation.
 
-The planner predicts only 6~s ahead and has no formal guarantee under model mismatch. Its continuation approximation repeats one action for the final five forecast steps and may miss useful nonstationary sequences. Distance is directly available in the model, whereas a deployed controller would require ranging, localization, or a link-based proxy with known uncertainty. The RF metric includes transmitter output energy during modeled submissions but excludes power-amplifier efficiency, radio electronics, ESP32-P4 encoding, memory, UART, and host decoding. The modeled 9.7\% increase must therefore not be interpreted as the same change in platform battery consumption.
+The six stress protocols are designed tests, not estimates of field-event probabilities. Their deterministic schedules support paired comparison but cannot represent the full diversity, ordering, or duration of real impairments. A 1,800-s episode is ten times longer than the training horizon and reveals repeated failures, yet it is still short relative to day-scale operational reliability. The hierarchical bootstrap respects repeated evaluation of each trained policy, but only five independent training seeds determine between-policy uncertainty.
 
-The controller has not yet been deployed on the ESP32-P4/nRF9151 chain. Inference time, memory use, telemetry synchronization, reconfiguration delay, and fallback behavior remain unmeasured. Because the planner and environment share the same calibrated model, their structural errors are correlated; the strict route holdout does not test model-form mismatch. QARC-DECT preserves the published state organization and objective but changes rate levels, history length, quality prediction, and environment; it is a controlled adaptation, not a reproduction of QARC's published numerical results. Finally, five training seeds and 150 paired episodes establish model trends but not field generalization. The next experiment should collect synchronized over-the-air traces across the selected video--MCS--power actions and evaluate total energy, model error, inference cost, and flight-to-flight generalization.
+The planner predicts only 6~s ahead and has no formal guarantee under model mismatch. Its continuation approximation repeats one action for the final five forecast steps and may miss useful nonstationary sequences. Distance is directly available in the model, whereas deployment would require ranging, localization, or a link-based proxy with known uncertainty. Because the planner and environment share the same calibrated model, their structural errors are correlated; route and seed holdout do not test model-form mismatch.
+
+The RF metric includes transmitter output energy during modeled submissions but excludes power-amplifier efficiency, radio electronics, ESP32-P4 encoding, memory, UART, and host decoding. The 28.0\% increase relative to QARC-DECT must therefore not be interpreted as the same change in platform battery consumption. The full controller also uses more P99 queue headroom and remains unable to satisfy the loss budget on the forced decoder-recovery route. These are material trade-offs rather than implementation details.
+
+The controller has not yet been deployed on the ESP32-P4/nRF9151 chain. Inference time, memory use, telemetry synchronization, reconfiguration delay, and fallback behavior remain unmeasured. QARC-DECT preserves the published state organization and objective but changes rate levels, history length, quality prediction, and environment; it is a controlled adaptation, not a reproduction of QARC's published numerical results. The next experiment should collect synchronized over-the-air traces across video--MCS--power actions, identify stress-event distributions from flight data, and evaluate model error, total energy, embedded inference cost, and flight-to-flight generalization.
 
 \FloatBarrier
 \section{Conclusions}
 \label{sec:conclusion}
 
-This paper formulated adaptive embedded H.264-over-DECT NR+ communication as a finite-budget sequential decision problem and trained a model-predictive recurrent policy. The controller operates over 150 nominal actions derived from 28 video profiles, MCS-dependent aggregation, discrete radio choices, and explicit decoder recovery. At every 1-s epoch, a 6-s two-stage planner combines immediate physical screening with the remaining loss, latency, queue, and continuity allowances. Its mask and graded score bias guide recurrent PPO without reducing the decision to a deterministic planner action.
+This paper formulated adaptive embedded H.264-over-DECT NR+ communication as a finite-budget sequential decision problem and trained a model-predictive recurrent policy. The controller operates over 150 nominal actions derived from 28 video profiles, MCS-dependent aggregation, discrete power choices, and explicit IDR recovery. At every 1-s epoch, a 6-s planner combines physical screening with the remaining loss, latency, queue, and continuity allowances, then guides recurrent PPO through an action mask and graded logit bias.
 
-Across 150 paired episodes on three strictly held-out routes, the proposed controller improves PSNR-Y by 0.339~dB, reduces decoded-frame loss by 0.107 percentage points, and reduces interruptions by 0.473 per 180~s relative to QARC-DECT. All three paired confidence intervals exclude zero. More importantly, joint feasibility increases from 54.0\% to 87.3\%, a 33.3-percentage-point gain. The price is 2.84~ms additional mean latency and 9.7\% higher modeled RF output energy.
+The proposed long-horizon protocol evaluates six distinct failure mechanisms over 300 paired 1,800-s episodes and 150 modeled hours per method. Relative to equal-budget QARC-DECT, the full controller increases PSNR-Y by 0.194~dB, reduces frame loss from 0.508\% to 0.351\%, and reduces interruptions from 27.91 to 14.22/h. Feasible 180-s window coverage increases by 12.4 percentage points, and complete-episode feasibility rises from 28.7\% to 72.0\%. Hierarchical confidence intervals that treat training seeds as policy clusters resolve all of these effects. The price is a 28.0\% increase in modeled RF output energy and greater P99 queue pressure; latency differences are small and unresolved.
 
-The ablations explain the source of the gain. Planner-only control reaches slightly higher quality but lowers feasibility to 76.7\%, showing that recurrent policy learning improves budget allocation over the full route. Removing planner guidance raises PSNR-Y further but collapses feasibility to 16.7\%, showing that reward optimization alone does not preserve the joint operating envelope. The central result is therefore a stronger and measurable reliability trade-off, not universal superiority. Over-the-air deployment remains the decisive next step for testing propagation mismatch, state estimation, embedded inference cost, and total platform energy.
+The nested capability study explains where the reliability gain originates. GOP adaptation alone recovers quality but increases reference-loss exposure. MCS-compatible aggregation subsequently improves loss, continuity, and RF efficiency. Power control supplies the largest single reduction in interruptions, whereas explicit IDR requests add a targeted 2.07-interruption/h reduction and shorten resynchronization without a resolved quality or energy change. The severe decoder-recovery route remains outside the joint feasible region for every method, preventing the aggregate result from being interpreted as universal robustness.
+
+The central result is therefore not that cross-layer RL dominates every metric, but that its additional decisions produce a measurable and sustained continuity advantage under heterogeneous modeled stress. Over-the-air deployment remains the decisive next step for testing propagation mismatch, event prevalence, telemetry quality, embedded inference cost, and total platform energy.
 
 \section*{Acknowledgment}
 

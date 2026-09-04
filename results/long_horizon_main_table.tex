@@ -1,0 +1,20 @@
+\begin{table*}[!t]
+\centering
+\caption{Long-horizon stress performance. Values are means over 300 paired 1,800-s episodes per method.}
+\label{tab:long-main}
+\small
+\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+Method & PSNR-Y & Loss & Interrupt. & P99 lat. & P99 queue & Feasible & RF energy & Episode feasible \\
+ & (dB) & (\%) & (/h) & (ms) & pressure & windows (\%) & (mJ/Mbit) & (\%) \\
+\midrule
+QARC-DECT & 34.55 & 0.508 & 27.91 & 483.1 & 0.028 & 44.7 & 7.11 & 28.7 \\
+Rate + FPS & 34.26 & 0.442 & 23.07 & 474.1 & 0.017 & 56.8 & 7.27 & 42.7 \\
++ GOP & 34.42 & 0.491 & 24.64 & 480.1 & 0.039 & 53.2 & 7.27 & 40.7 \\
++ MCS/aggregation & 34.46 & 0.458 & 22.35 & 481.7 & 0.043 & 56.1 & 6.67 & 46.7 \\
++ power & 34.75 & 0.377 & 16.29 & 484.8 & 0.053 & 56.8 & 9.15 & 66.3 \\
+\textbf{+ IDR recovery (full)} & 34.74 & 0.351 & 14.22 & 484.7 & 0.053 & 57.1 & 9.09 & 72.0 \\
+\bottomrule
+\end{tabular}
+\end{table*}

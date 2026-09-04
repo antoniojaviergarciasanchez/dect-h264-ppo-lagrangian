@@ -46,11 +46,77 @@ def load_budgeted_qarc(path: Path) -> tuple[QarcActor, int, dict]:
     return model, int(checkpoint["seed"]), settings
 
 
-def extended_summary(rows: list[dict]) -> dict[str, float]:
+def extended_summary(
+    rows: list[dict], rolling_window_s: int = 180
+) -> dict[str, float]:
     summary = summarize_episode(rows)
+    generated_frames = float(np.sum([row.get("generated_frames", 0) for row in rows]))
+    lost_frames = float(np.sum([row.get("lost_frames", 0) for row in rows]))
+    recovery_times = [
+        float(value)
+        for row in rows
+        for value in row.get("recovery_times_s", ())
+    ]
+    gap_epochs = [
+        index for index, row in enumerate(rows) if row["gap_count_gt_500ms"] > 0
+    ]
+    window = min(rolling_window_s, len(rows))
+    rolling_feasible: list[float] = []
+    if window > 0:
+        for end in range(window, len(rows) + 1):
+            block = rows[end - window : end]
+            block_generated = float(
+                np.sum([row.get("generated_frames", 0) for row in block])
+            )
+            block_lost = float(
+                np.sum([row.get("lost_frames", 0) for row in block])
+            )
+            block_loss = block_lost / block_generated if block_generated else 0.0
+            rolling_feasible.append(
+                float(
+                    block_loss <= 0.005
+                    and np.mean([row["mean_latency_ms"] for row in block]) <= 459.0
+                    and np.mean([row["queue_violation_rate"] for row in block]) <= 0.002
+                    and np.sum([row["gap_count_gt_500ms"] for row in block]) <= 1.0
+                )
+            )
     summary.update(
+        frame_loss_rate=(lost_frames / generated_frames if generated_frames else 0.0),
+        total_generated_frames=generated_frames,
+        total_lost_frames=lost_frames,
         p95_latency_ms=float(np.percentile([row["mean_latency_ms"] for row in rows], 95)),
+        p99_latency_ms=float(np.percentile([row["mean_latency_ms"] for row in rows], 99)),
         p95_frame_loss=float(np.percentile([row["frame_loss_rate"] for row in rows], 95)),
+        p95_queue_pressure=float(
+            np.percentile([row["mean_queue_pressure"] for row in rows], 95)
+        ),
+        p99_queue_pressure=float(
+            np.percentile([row["mean_queue_pressure"] for row in rows], 99)
+        ),
+        interruptions_per_hour=(
+            3600.0
+            * np.sum([row["gap_count_gt_500ms"] for row in rows])
+            / max(len(rows), 1)
+        ),
+        interruption_duration_per_hour_s=(
+            3600.0
+            * np.sum([row.get("gap_duration_s", 0.0) for row in rows])
+            / max(len(rows), 1)
+        ),
+        time_to_first_interruption_s=float(gap_epochs[0] if gap_epochs else len(rows)),
+        mean_recovery_time_s=float(np.mean(recovery_times)) if recovery_times else 0.0,
+        p95_recovery_time_s=(
+            float(np.percentile(recovery_times, 95)) if recovery_times else 0.0
+        ),
+        rolling_feasible_fraction=(
+            float(np.mean(rolling_feasible)) if rolling_feasible else 0.0
+        ),
+        attenuation_event_fraction=float(
+            np.mean([row.get("path_loss_offset_db", 0.0) > 0.0 for row in rows])
+        ),
+        uart_congestion_fraction=float(
+            np.mean([row.get("effective_uart_baud", 921_600.0) < 921_600.0 for row in rows])
+        ),
         forced_idr_rate=float(np.mean([row.get("force_idr", 0) for row in rows])),
         planner_intervention_rate=float(
             np.mean([row.get("planner_intervention", 0) for row in rows])

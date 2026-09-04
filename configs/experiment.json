@@ -10,6 +10,32 @@
   "evaluation_seeds": [1101, 1102, 1103, 1104, 1105],
   "final_evaluation_seeds": [2101, 2102, 2103, 2104, 2105, 2106, 2107, 2108, 2109, 2110],
   "strict_holdout_evaluation_seeds": [3101, 3102, 3103, 3104, 3105, 3106, 3107, 3108, 3109, 3110],
+  "long_horizon_evaluation_seeds": [4101, 4102, 4103, 4104, 4105, 4106, 4107, 4108, 4109, 4110],
+  "long_horizon_stress": {
+    "episode_horizon_s": 1800,
+    "rolling_window_s": 180,
+    "routes": [
+      "stress-range-sweep",
+      "stress-shadowing-outages",
+      "stress-complexity-bursts",
+      "stress-decoder-recovery",
+      "stress-uart-congestion",
+      "stress-mixed-mobile"
+    ],
+    "capability_levels": [
+      "rate_fps",
+      "rate_fps_gop",
+      "rate_fps_gop_radio",
+      "rate_fps_gop_radio_power",
+      "full"
+    ],
+    "constraint_budgets": {
+      "decoded_frame_loss": 0.005,
+      "mean_latency_ms": 459.0,
+      "queue_overload": 0.002,
+      "continuity_gaps_per_180_s": 1.0
+    }
+  },
   "training_seeds": [101, 202, 303, 404, 505],
   "constraint_budgets": {
     "decoded_frame_loss": 0.05,

@@ -115,6 +115,42 @@ def _make_actions() -> tuple[BudgetedAction, ...]:
 
 
 BUDGETED_ACTIONS = _make_actions()
+CAPABILITY_LEVELS: tuple[str, ...] = (
+    "rate_fps",
+    "rate_fps_gop",
+    "rate_fps_gop_radio",
+    "rate_fps_gop_radio_power",
+    "full",
+)
+
+
+def capability_action_mask(level: str) -> np.ndarray:
+    """Return the nested action subset used by the capability study."""
+    if level not in CAPABILITY_LEVELS:
+        raise ValueError(f"unknown capability level: {level}")
+    mask = np.ones(len(BUDGETED_ACTIONS), dtype=bool)
+    for index, action in enumerate(BUDGETED_ACTIONS):
+        profile = action.profile
+        if level == "rate_fps":
+            mask[index] = (
+                not action.force_idr
+                and action.mcs == 4
+                and action.power_offset == 0
+                and profile.gop == 3
+                and profile.aggregation == 10
+            )
+        elif level == "rate_fps_gop":
+            mask[index] = (
+                not action.force_idr
+                and action.mcs == 4
+                and action.power_offset == 0
+                and profile.aggregation == 10
+            )
+        elif level == "rate_fps_gop_radio":
+            mask[index] = not action.force_idr and action.power_offset == 0
+        elif level == "rate_fps_gop_radio_power":
+            mask[index] = not action.force_idr
+    return mask
 
 
 class BudgetedDectH264Env(DectH264Env):
@@ -146,13 +182,14 @@ class BudgetedDectH264Env(DectH264Env):
         self.previous_budgeted_action = 0
         return base
 
-    @classmethod
     def minimum_power_index_for_mcs(
-        cls, distance_m: float, mcs: int, margin_db: float
+        self, distance_m: float, mcs: int, margin_db: float
     ) -> int:
         required_snr = MCS_TABLE[mcs].snr_threshold_db + margin_db
         for index, power_dbm in enumerate(POWER_LEVELS_DBM):
-            if cls._mean_snr_db(distance_m, power_dbm) >= required_snr:
+            effective_snr = self._mean_snr_db(distance_m, power_dbm)
+            effective_snr -= self._path_loss_offset_db(self.t)
+            if effective_snr >= required_snr:
                 return index
         return len(POWER_LEVELS_DBM) - 1
 
@@ -216,7 +253,8 @@ class BudgetedDectH264Env(DectH264Env):
         )
         frames = max(1.0, encoded_fps)
         radio_load = fragments * self.request_interval_s * frames
-        uart_load = bitrate_bps * 10.0 / (8.0 * self.uart_baud)
+        effective_uart_baud = self._effective_uart_baud(self.t)
+        uart_load = bitrate_bps * 10.0 / (8.0 * effective_uart_baud)
         nominal_ready = (
             self.absolute_time_s
             + self.capture_encode_s
@@ -234,7 +272,7 @@ class BudgetedDectH264Env(DectH264Env):
             * self.request_interval_s
             / max(profile.aggregation, 1),
         )
-        uart_capacity = self.uart_queue_bytes * 10.0 / self.uart_baud
+        uart_capacity = self.uart_queue_bytes * 10.0 / effective_uart_baud
         queue_pressure = max(
             projected_radio / max(radio_capacity, 1e-9),
             projected_uart / max(uart_capacity, 1e-9),
@@ -245,10 +283,11 @@ class BudgetedDectH264Env(DectH264Env):
             + 0.006 * complexity
             + max(radio_backlog, uart_backlog)
             + fragments * self.request_interval_s
-            + representative_bytes * 10.0 / self.uart_baud
+            + representative_bytes * 10.0 / effective_uart_baud
             + self.decode_display_s
         )
         mean_snr = self._mean_snr_db(distance_m, POWER_LEVELS_DBM[power_index])
+        mean_snr -= self._path_loss_offset_db(self.t)
         bler = self._bler(mean_snr - settings["prediction_snr_guard_db"], mcs)
         frame_failure = 1.0 - (1.0 - bler) ** fragments
         dependency = 1.0 + 0.12 * max(profile.gop - 1, 0)
@@ -322,6 +361,7 @@ class BudgetedDectH264Env(DectH264Env):
             & (forecasts["latency_ms"] <= settings["hard_maximum_latency_ms"])
             & (forecasts["queue_pressure"] <= settings["hard_maximum_queue_pressure"])
         )
+        physical &= capability_action_mask(settings.get("capability_level", "full"))
         # Remove duplicate boosted actions when both offsets reach maximum power.
         resolved = [self.resolve_budgeted_action(i, settings["base_margin_db"])[1] for i in range(len(BUDGETED_ACTIONS))]
         seen: set[tuple[int, int, int, bool]] = set()
@@ -335,12 +375,15 @@ class BudgetedDectH264Env(DectH264Env):
             if np.any(physical & force_idr):
                 physical &= force_idr
         if not np.any(physical):
-            # Conservative IDR action at the highest available power.
-            fallback = next(
-                i
-                for i, action in enumerate(BUDGETED_ACTIONS)
-                if action.profile_index == 1 and action.mcs == 3 and action.force_idr
+            eligible = np.flatnonzero(
+                capability_action_mask(settings.get("capability_level", "full"))
             )
+            fallback_cost = (
+                20.0 * forecasts["loss"][eligible]
+                + forecasts["latency_ms"][eligible] / 600.0
+                + 2.0 * forecasts["queue_pressure"][eligible]
+            )
+            fallback = int(eligible[np.argmin(fallback_cost)])
             physical[fallback] = True
 
         utility = self._planner_utility(forecasts, settings)
@@ -446,7 +489,7 @@ class BudgetedDectH264Env(DectH264Env):
 
     def structural_action_mask(self, settings: dict[str, Any]) -> np.ndarray:
         """Mask only duplicate encodings and invalid decoder-state actions."""
-        mask = np.ones(len(BUDGETED_ACTIONS), dtype=bool)
+        mask = capability_action_mask(settings.get("capability_level", "full"))
         seen: set[tuple[int, int, int, bool]] = set()
         for i, action in enumerate(BUDGETED_ACTIONS):
             _, (_, mcs, power_index) = self.resolve_budgeted_action(
