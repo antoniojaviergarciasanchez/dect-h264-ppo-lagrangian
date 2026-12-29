@@ -1,0 +1,5 @@
+capture,mode,baseline_mae_kbps,refined_mae_kbps
+D,command_replay,8.17,0.36
+E,command_replay,8.72,0.59
+D,closed_loop,8.40,0.61
+E,closed_loop,8.74,1.13

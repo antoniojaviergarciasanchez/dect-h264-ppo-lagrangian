@@ -1,0 +1,21 @@
+{
+  "duration_s": 60,
+  "resolution_px": [1008, 576],
+  "initial_gop_pictures": [3, 6, 9],
+  "adaptive_gop": true,
+  "training_seeds": [101, 202, 303, 404, 505],
+  "decision_interval_s": 1,
+  "planner_horizon_s": 6,
+  "uart_baud": 921600,
+  "simulator_only": {
+    "propagation": "free-space",
+    "range_m": [100, 950],
+    "outages_per_trace": 10,
+    "outage_duration_ms": 150,
+    "attenuation_events": 2,
+    "excess_attenuation_db": 5,
+    "attenuation_duration_s": 5,
+    "event_start_times_s": null,
+    "queue_pressure_inputs": 0
+  }
+}
