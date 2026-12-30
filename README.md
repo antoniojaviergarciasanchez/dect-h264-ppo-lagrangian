@@ -5,40 +5,49 @@ receding-horizon planner, recurrent Proximal Policy Optimization (PPO)
 controller, controlled QARC-DECT baseline, nested capability study,
 long-horizon stress evaluation, publication artifacts, and IEEE manuscript.
 
-## Evidence boundary
+## Reproducing the 24-page IoT manuscript
 
-The calibration campaign and reinforcement-learning evaluation are generated
-by the version-controlled model. They are not over-the-air policy
-measurements. The model is anchored to the embedded chain's record sizes,
-queue capacities, 700-byte MCS-4 payload limit, 2.1-ms request pacing,
-921600-baud UART, and measured static/dynamic video operating points. The
-paper reports this distinction and the remaining propagation and hardware
-limitations explicitly.
+Start with the [reproduction guide](reproducibility/README.md) for a
+result-by-result account, the exact commands and the remaining data gaps.
+The manuscript in `paper/` is an earlier version. Table and figure numbers
+in the guide refer to the 24-page manuscript.
+
+The long-horizon stress study evaluates a simulator calibrated against
+an embedded video chain. The [short-trial supplement](emulation/README.md)
+documents a separate comparison with a physical system. The stress-study
+outcomes are simulations. The initial calibration is archived as selected
+summaries. The historical policy checkpoints and the original short-trial
+executable are missing.
 
 ## Environment and tests
 
-Python 3.11 or newer is recommended.
+Use Python 3.12 with the versions in `requirements.txt`.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
+python -m unittest emulation.test_validation -v
 ```
 
-PyTorch uses deterministic CPU execution. Every training seed writes a
-checkpoint under `results/checkpoints/` and a CSV training log under
-`results/`.
+## Train and evaluate the long-horizon controllers
 
-## Train the long-horizon study controllers
-
-The paper uses seeds `101`, `202`, `303`, `404`, and `505`. QARC-DECT and each
-of the five nested controller variants receive 327,680 environment
-interactions per seed. The command below trains one seed per worker:
+Run a short pilot or the full study in a **new** directory. Each command
+creates a separate copy of the source and configuration, trains the models,
+evaluates them and compares the outputs to the archive.
 
 ```bash
-python src/train_long_horizon.py --workers 5
+python reproducibility/run_training.py --mode pilot --output tmp/pilot --workers 5
+python reproducibility/run_training.py --mode full --output tmp/full --workers 5
 ```
+
+The training seeds are 101, 202, 303, 404 and 505. The full study gives
+QARC-DECT and each of the five nested controller variants 327,680 interactions
+per seed. The pilot uses 5,120 interactions and shorter evaluation episodes.
+Both use deterministic PyTorch CPU operations. Numerical differences can
+accumulate across processor architectures and software builds. The restored
+history helper in `src/train_shielded.py` is a reconstruction.
 
 The proposed method uses a 160-unit gated recurrent network, an eight-epoch
 history, four remaining-budget features, and a 6-s two-stage planner. Its 150
@@ -51,16 +60,16 @@ MCS-compatible record aggregation; radio power; and explicit IDR recovery.
 Every level retains the action set of the preceding level. QARC-DECT is trained
 on the same stress distribution and with the same interaction budget.
 
-## Evaluate and regenerate artifacts
-
-The final evaluation uses six fixed stress protocols and ten seeds that were
-not used for design or training. Each episode lasts 1,800 s:
+## Recompute the published statistics from the archive
 
 ```bash
-source .venv/bin/activate
-python src/evaluate_long_horizon.py --workers 5
-python src/plot_long_horizon.py
+python reproducibility/check_long_horizon.py
+python reproducibility/check_claims.py
 ```
+
+These commands leave the published results intact. Directly invoking
+`src/train_long_horizon.py`, `src/evaluate_long_horizon.py` or
+`src/plot_long_horizon.py` in the reference checkout can overwrite them.
 
 The evaluator crosses five trained policies, ten evaluation seeds, and six
 1,800-s routes, producing 300 paired episodes and 150 modeled hours per
@@ -106,7 +115,3 @@ because the manuscript imports generated tables from `results/`.
 - `results/long_horizon_stress_representative_traces.csv.gz`: selected traces.
 - `paper/figures/long_*.pdf`: publication vector figures.
 - `paper/main.tex`: independent IEEE manuscript.
-
-Earlier PPO-Lagrangian, enhanced-profile, and one-step shield experiments remain
-in the repository as development history. They are not the final proposed
-controller and are not used for the main tables.
