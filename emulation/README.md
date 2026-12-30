@@ -19,9 +19,10 @@ The aggregate checks and calibration helpers use only the standard library.
 The last command runs 180 one-second epochs of the existing event model.
 It selects the retained action with the highest planner score, without a
 learned actor. The diagnostic uses NumPy default_rng([seed, epoch]) to align
-random draws. Run with --help for routes and horizon choices. This new
-diagnostic does not establish exact reproduction of Table VI or the D/E trials.
-For the PPO and QARC-DECT campaigns use the root training and evaluation scripts.
+random draws. Run with --help for routes and horizon choices. For both
+versions of Table VI, use the [matched planner experiments](../diagnostics/README.md).
+The single-route diagnostic cannot replay the short D/E trials. For the PPO
+and QARC-DECT campaigns follow the [training guide](../reproducibility/README.md).
 
 ## Data provenance
 
