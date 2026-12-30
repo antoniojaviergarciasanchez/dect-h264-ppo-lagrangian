@@ -8,19 +8,9 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import torch
 
 from budgeted_environment import CAPABILITY_LEVELS
 from environment import LONG_STRESS_ROUTES
-from evaluate import add_identifiers
-from evaluate_budgeted import (
-    evaluate_ppo_controller,
-    evaluate_qarc,
-    load_budgeted_ppo,
-    load_budgeted_qarc,
-    mark_feasible,
-)
-from train_budgeted import ROOT
 
 
 METHOD_ORDER = ("qarc_dect",) + CAPABILITY_LEVELS
@@ -156,6 +146,18 @@ def evaluate_training_seed(
     representative: bool,
 ) -> tuple[list[dict], list[dict]]:
     """Evaluate all controllers for one training seed in an isolated process."""
+    # Only the checkpoint replay path requires the policy and training modules.
+    import torch
+
+    from evaluate import add_identifiers
+    from evaluate_budgeted import (
+        evaluate_ppo_controller,
+        evaluate_qarc,
+        load_budgeted_ppo,
+        load_budgeted_qarc,
+    )
+    from train_budgeted import ROOT
+
     torch.set_num_threads(1)
     checkpoint_dir = ROOT / "results" / "checkpoints"
     policies = {}
@@ -217,7 +219,11 @@ def run_evaluation(
     horizon: int,
     output_prefix: str,
     workers: int = 1,
+    episodes_only: bool = False,
 ) -> pd.DataFrame:
+    from evaluate_budgeted import mark_feasible
+    from train_budgeted import ROOT
+
     budgets = long_budgets(horizon)
     episodes: list[dict] = []
     trace_rows: list[dict] = []
@@ -253,6 +259,25 @@ def run_evaluation(
 
     frame = pd.DataFrame(episodes)
     frame["feasible"] = mark_feasible(frame, budgets)
+    results_dir = ROOT / "results"
+    frame.to_csv(results_dir / f"{output_prefix}_episodes.csv", index=False)
+    pd.DataFrame(trace_rows).to_csv(
+        results_dir / f"{output_prefix}_representative_traces.csv.gz",
+        index=False,
+        compression="gzip",
+    )
+    if episodes_only:
+        return aggregate_summary(frame)
+    return write_statistics(frame, routes, results_dir, output_prefix)
+
+
+def write_statistics(
+    frame: pd.DataFrame,
+    routes: list[str],
+    results_dir: Path,
+    output_prefix: str,
+) -> pd.DataFrame:
+    """Write all five aggregates from episode rows in the original RNG order."""
     rng = np.random.default_rng(20260904)
     paired_metrics = (
         "psnr_y_db",
@@ -282,11 +307,8 @@ def run_evaluation(
     for left, right in zip(CAPABILITY_LEVELS[1:], CAPABILITY_LEVELS[:-1]):
         incremental_rows.extend(paired_table(frame, left, right, paired_metrics, rng))
 
-    results_dir = ROOT / "results"
-    frame.to_csv(results_dir / f"{output_prefix}_episodes.csv", index=False)
-    aggregate_summary(frame).to_csv(
-        results_dir / f"{output_prefix}_summary.csv", index=False
-    )
+    summary = aggregate_summary(frame)
+    summary.to_csv(results_dir / f"{output_prefix}_summary.csv", index=False)
     route_summary(frame).to_csv(
         results_dir / f"{output_prefix}_routes.csv", index=False
     )
@@ -299,12 +321,7 @@ def run_evaluation(
     pd.DataFrame(incremental_rows).to_csv(
         results_dir / f"{output_prefix}_incremental.csv", index=False
     )
-    pd.DataFrame(trace_rows).to_csv(
-        results_dir / f"{output_prefix}_representative_traces.csv.gz",
-        index=False,
-        compression="gzip",
-    )
-    return aggregate_summary(frame)
+    return summary
 
 
 def main() -> None:
@@ -318,6 +335,8 @@ def main() -> None:
     parser.add_argument("--horizon", type=int, default=1800)
     parser.add_argument("--output-prefix", default="long_horizon_stress")
     parser.add_argument("--workers", type=int, default=5)
+    parser.add_argument("--episodes-only", action="store_true",
+                        help="Save episodes and traces without the publication bootstrap")
     args = parser.parse_args()
     training_seeds = [int(value) for value in args.training_seeds.split(",") if value]
     evaluation_seeds = [int(value) for value in args.evaluation_seeds.split(",") if value]
@@ -330,6 +349,7 @@ def main() -> None:
             args.horizon,
             args.output_prefix,
             args.workers,
+            args.episodes_only,
         ).to_string(index=False)
     )
 

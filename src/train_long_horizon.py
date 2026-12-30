@@ -57,6 +57,22 @@ def main() -> None:
     if unknown:
         raise ValueError(f"unknown capability levels: {unknown}")
 
+    if not seeds or len(set(seeds)) != len(seeds) or args.workers < 1:
+        parser.error("Provide distinct seeds and a positive worker count")
+    if len(set(capabilities)) != len(capabilities) or (not capabilities and args.skip_qarc):
+        parser.error("Provide distinct capabilities and at least one controller")
+    if args.interactions is not None:
+        from train_shielded import load_config
+        cfg = load_config()
+        batches = []
+        if capabilities:
+            ppo = cfg["budgeted_dmprl"]
+            batches.append(ppo["parallel_environments"] * ppo["rollout_steps"])
+        if not args.skip_qarc:
+            qarc = cfg["budgeted_qarc"]
+            batches.append(qarc["parallel_agents"] * qarc["n_step"])
+        if args.interactions <= 0 or any(args.interactions % b for b in batches):
+            parser.error(f"--interactions must be positive and divisible by {batches}")
     if args.workers <= 1:
         for seed in seeds:
             for path in train_seed(

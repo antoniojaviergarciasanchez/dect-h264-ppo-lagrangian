@@ -23,7 +23,7 @@ from train_shielded import append_observation, load_config, sequence_from_observ
 
 
 def load_budgeted_ppo(path: Path) -> tuple[RecurrentMaskedActorCritic, int, dict]:
-    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     settings = checkpoint["configuration"]
     model = RecurrentMaskedActorCritic(
         BUDGETED_OBSERVATION_DIM,
@@ -36,7 +36,7 @@ def load_budgeted_ppo(path: Path) -> tuple[RecurrentMaskedActorCritic, int, dict
 
 
 def load_budgeted_qarc(path: Path) -> tuple[QarcActor, int, dict]:
-    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     settings = checkpoint["configuration"]
     model = QarcActor(
         settings["history_length"], action_dim=len(BUDGETED_QARC_BITRATES_KBPS)

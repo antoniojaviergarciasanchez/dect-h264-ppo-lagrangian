@@ -68,10 +68,14 @@ def train_budgeted_ppo(
     settings["effective_planner_logit_weight"] = planner_weight
     settings["training_route"] = training_route
     settings["capability_level"] = capability_level
-    interaction_budget = interactions_override or settings["interaction_budget"]
+    interaction_budget = settings["interaction_budget"] if interactions_override is None else interactions_override
     n_envs = settings["parallel_environments"]
     rollout_steps = settings["rollout_steps"]
-    updates = interaction_budget // (n_envs * rollout_steps)
+    batch = n_envs * rollout_steps
+    if interaction_budget <= 0 or interaction_budget % batch:
+        raise ValueError(f"interactions must be a positive multiple of {batch}")
+    settings["interaction_budget"] = interaction_budget
+    updates = interaction_budget // batch
     horizon = int(config["episode_horizon"])
     history_length = settings["history_length"]
     action_dim = len(BUDGETED_ACTIONS)
@@ -284,10 +288,14 @@ def train_budgeted_qarc(
     config = load_config()
     settings = dict(config["budgeted_qarc"])
     settings["training_route"] = training_route
-    interaction_budget = interactions_override or settings["interaction_budget"]
+    interaction_budget = settings["interaction_budget"] if interactions_override is None else interactions_override
     n_envs = settings["parallel_agents"]
     n_step = settings["n_step"]
-    updates = interaction_budget // (n_envs * n_step)
+    batch = n_envs * n_step
+    if interaction_budget <= 0 or interaction_budget % batch:
+        raise ValueError(f"interactions must be a positive multiple of {batch}")
+    settings["interaction_budget"] = interaction_budget
+    updates = interaction_budget // batch
     history_length = settings["history_length"]
     action_dim = len(BUDGETED_QARC_BITRATES_KBPS)
     horizon = int(config["episode_horizon"])
