@@ -1,7 +1,7 @@
 # Simulation and hardware comparison supplement
 
-This directory supplements the proofread manuscript, Sections VI.F and VI.G,
-Tables VIII–XI. The existing model, trained-policy evaluation procedures and
+This directory documents the physical comparison in Section VI.G of the
+24-page IoT manuscript (Tables VII–XI). The existing model, trained-policy evaluation procedures and
 long-horizon results are described in the [root README](../README.md).
 The scripts here are additional implementations for checking the published
 protocol. The original short-trial executable and raw observations were
@@ -19,8 +19,10 @@ The aggregate checks and calibration helpers use only the standard library.
 The last command runs 180 one-second epochs of the existing event model.
 It selects the retained action with the highest planner score, without a
 learned actor. The diagnostic uses NumPy default_rng([seed, epoch]) to align
-random draws. Run with --help for routes and horizon choices. For both
-versions of Table VI, use the [matched planner experiments](../diagnostics/README.md).
+random draws. Run with `--help` for routes and horizon choices.
+For Table VI in Section VI.F, use the [original horizon sweep](../diagnostics/README.md)
+with v2.0.0 and `--protocol legacy` (40/60 feasible episodes at 6 s).
+The minimum-cost fallback gives 46/60 in a separate matched-route diagnostic.
 The single-route diagnostic cannot replay the short D/E trials. For the PPO
 and QARC-DECT campaigns follow the [training guide](../reproducibility/README.md).
 
