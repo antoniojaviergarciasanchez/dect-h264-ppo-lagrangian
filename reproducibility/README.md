@@ -1,5 +1,8 @@
 # Reproducing the 24-page IoT manuscript
 
+See [the verification results](VERIFICATION.md) for the completed runs,
+training differences and evidence gaps.
+
 The reference data are the stress results and calibration summaries in
 [76ffeddd](https://github.com/antoniojaviergarciasanchez/dect-h264-ppo-lagrangian/tree/76ffeddd7ea803ac5daaee763136c4690ed44d04).
 The figure, table and section numbers below refer to the 24-page manuscript.
