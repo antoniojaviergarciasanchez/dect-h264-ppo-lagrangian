@@ -18,9 +18,11 @@ episodes and recovering historical policies.
 | Tables II and III | Enumerate the profiles, MCS combinations and nested action counts. | These are design checks. |
 | Fig. 4 and Section VI.A | Check the five full-controller learning curves and the reported training statistics. Check the update grids in all 30 logs. | The logs do not contain the original network tensors. |
 | Tables IV–V, Figs. 5–7, Sections VI.B–E and VII | Recompute means, empirical distributions, paired contrasts and bootstrap intervals from 1,800 archived episode summaries. Regenerate the tables and plots. | Twelve episodes have one-second action traces. The other 1,788 are released at episode resolution. |
-| Tables VI and XIII | Run the planner with both model versions, matched-route controls and a separate workload count. Compare all episode rows. | These runs have no actor. The 87.54% figure concerns pair counts, not measured execution time. |
+| Table VI, Section VI.F | Run the planner alone with v2.0.0 and `--protocol legacy`. Check [legacy.csv](../diagnostics/runs/legacy.csv). | The fixed fallback gives 40/60 feasible episodes at 6 s. |
+| Supplementary fallback analysis in Code Availability | Compare [fixed_fallback.csv](../diagnostics/runs/fixed_fallback.csv) with [matched.csv](../diagnostics/runs/matched.csv) at 6 s. | Both runs use the same simulator and routes. The minimum-cost fallback gives 46/60. |
 | Table VII and the short trials in Section VI.G, Tables VIII–XI | Check protocol metadata, grouped means and action counts. The supplement can analyze new paired logs. | Historical receiver replay, the 599-picture IDR pilot, source fitting, command replay and closed-loop trials cannot be reconstructed from the group summaries. |
 | Table XII | Recalculate the recurrent actor dimensions, parameters, storage, matrix operations and conditional timing examples. | There is no new device profiling in these checks. |
+| Table XIII, Section VI.H | Follow the [planner workload instructions](../diagnostics/PLANNER_COUNTS.md) to run `planner_counts.py` against `76ffeddd` with the actor disabled. Check [planner_counts.csv](../diagnostics/runs/planner_counts.csv). | The 87.54% figure concerns the number of candidate pairs. Device timing was not measured. |
 
 ## Environment and checks
 
@@ -87,8 +89,10 @@ python diagnostics/verify.py --rerun tmp/diagnostic-run --legacy-repo ../dect-v2
 These simulations require a fresh output directory and the v2 history.
 An unpacked copy of that revision can be used instead of the worktree.
 The archived-data command `python diagnostics/verify.py` alone does not run
-the simulator. The [diagnostic guide](../diagnostics/README.md) explains
-the 40/60 and 46/60 feasible episodes at a six-second horizon.
+the simulator. Read the line labelled `Table VI` for the manuscript’s horizon
+sweep. The supplementary sweep uses the minimum-cost fallback and changes
+one route. The [matched-route comparison](../diagnostics/README.md#six-second-comparison)
+isolates the effect of the fallback rule.
 
 ## Training and evaluation in an isolated directory
 

@@ -1,5 +1,7 @@
 # Verification of the 24-page IoT manuscript
 
+**Stress-Resilient Model-Predictive Reinforcement Learning for Embedded H.264 Video Streaming over DECT NR+ in Mobile IoT Networks**
+
 **Verdict.** The planner-only results can be regenerated. The long-horizon
 statistics can be reproduced from the archived episode summaries. A short
 training run works across all six methods and all five training seeds.
@@ -15,10 +17,18 @@ The historical CSV files, simulator and experiment configuration are unchanged.
 
 | Experiment | Recomputed | Outcome |
 |---|---:|---|
-| Table VI, v2.0.0 | 360 episodes | 41, 40, 40, 40, 40, 39 feasible out of 60 at horizons 3, 6, 9, 12, 18, 24 s |
-| Table VI, current model | 360 episodes | 46, 46, 46, 46, 46, 45 feasible out of 60 in the same order |
+| Table VI, original sweep (v2.0.0, `legacy`) | 360 episodes | 41, 40, 40, 40, 40, 39 feasible out of 60 at horizons 3, 6, 9, 12, 18, 24 s |
+| Supplementary horizon sweep (`current`, 76ffeddd) | 360 episodes | 46, 46, 46, 46, 46, 45 feasible out of 60 in the same order |
 | Matched routes at 6 s | 60 + 60 episodes | Changing the fallback alone moved six episodes from infeasible to feasible |
-| Table XIII | 60 episodes | 30,267,978 eligible pairs across 10,800 decisions. Potential reduction of 87.54% relative to evaluating all pairs. |
+| Table XIII, planner workload (76ffeddd) | 60 episodes | 30,267,978 eligible pairs across 10,800 decisions. Potential reduction of 87.54% relative to evaluating all pairs. |
+
+Only the [original sweep](../diagnostics/runs/legacy.csv) supplies Table VI.
+At 6 s, its fixed B01/MCS 3 fallback requests an IDR picture when screening
+leaves no candidate. The [matched controls](../diagnostics/README.md#six-second-comparison)
+hold the simulator, routes and seeds fixed. Switching to the minimum-cost
+fallback raises the feasible count from 40 to 46 out of 60. The supplementary
+sweep also changes one route, so the two full sweeps alone cannot isolate
+the effect of the fallback.
 
 All 900 planner-only rows matched the five reference files with absolute
 tolerance 1e-10. These are counts of simulated decisions and candidate
