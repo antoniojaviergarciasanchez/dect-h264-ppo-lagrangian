@@ -1,4 +1,4 @@
-"""Verify Tables VI and XIII from archived or independently regenerated CSVs."""
+"""Verify Tables VI and XIII and the supplementary planner diagnostics."""
 from __future__ import annotations
 
 import argparse
@@ -87,20 +87,21 @@ def check(inputs):
                         and float(row["queue"]) <= 0.2 and float(row["gaps"]) <= 1)
             require(int(row["feasible"]) == expected, f"Feasibility error: {name} {key}")
     for name in PRINTED:
+        label = "Table VI (v2.0.0, legacy)" if name == "legacy" else "Supplementary horizon sweep (current)"
         for i, h in enumerate(HORIZONS):
             group = [v for k, v in data[name].items() if k[2] == h]
             entries = tuple(format(statistics.mean(float(r[c]) for r in group), f".{precision}f")
                             for c, precision in zip(("loss", "queue", "gaps", "psnr"), (3, 4, 2, 2)))
             feasible = sum(int(r["feasible"]) for r in group)
-            require(entries == PRINTED[name][i] and feasible == FEASIBLE[name][i], f"Table VI {name} H={h}")
+            require(entries == PRINTED[name][i] and feasible == FEASIBLE[name][i], f"{label} H={h}")
             require(round(sum(0.94 ** j for j in range(1, h)), 2) ==
                     (1.82, 4.17, 6.12, 7.73, 10.19, 11.89)[i], f"Discount sum at H={h}")
-        print(f"PASS Table VI {name}: {FEASIBLE[name]} feasible out of 60")
+        print(f"PASS {label}: {FEASIBLE[name]} feasible out of 60 at horizons {HORIZONS} s")
     six = {key: value for key, value in data["legacy"].items() if key[2] == 6}
     close_rows(six, data["fixed_fallback"], "legacy versus matched fixed fallback")
     changes = [int(data["matched"][k]["feasible"]) - int(v["feasible"]) for k, v in six.items()]
     require(changes.count(1) == 6 and not changes.count(-1), "Incorrect matched comparison")
-    print("PASS Matched routes: 40 -> 46 with the fallback change")
+    print("PASS Matched routes at 6 s: 40/60 (fixed fallback) -> 46/60 (minimum-cost fallback)")
     counts = data["planner_counts"]
     close_rows(counts, {k: v for k, v in data["current"].items() if k[2] == 6},
                "workload versus current", ("loss", "lat", "queue", "gaps", "psnr", "feasible"))

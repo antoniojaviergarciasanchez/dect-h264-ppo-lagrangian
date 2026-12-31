@@ -1,5 +1,9 @@
 # Admissible actions and pair counts
 
+Table XIII reports the workload of the planner alone over 10,800 decisions
+at a six-second horizon. Its 60 episodes use the minimum-cost fallback.
+[Table VI](README.md) uses the original v2.0.0 horizon sweep with a fixed fallback.
+
 Use Python 3.12, NumPy 2.3.5 and a local copy of the repository
 at [76ffeddd](https://github.com/antoniojaviergarciasanchez/dect-h264-ppo-lagrangian/tree/76ffeddd7ea803ac5daaee763136c4690ed44d04).
 From the diagnostics directory, choose a fresh output file and run

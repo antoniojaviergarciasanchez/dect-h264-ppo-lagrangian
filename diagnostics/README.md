@@ -9,10 +9,21 @@ snapshot, then point `--repo` at its root (containing `src/` and `configs/`).
 The script checks both model files and the configuration against their
 expected digests. It uses no actor, PyTorch installation or trained weights.
 
+## Which results enter the paper?
+
+| Result | Reference file | Protocol |
+|---|---|---|
+| Table VI, Section VI.F | [legacy.csv](runs/legacy.csv) | v2.0.0, fixed fallback. At 6 s, 40/60 episodes meet all four limits. |
+| Supplementary horizon sweep | [current.csv](runs/current.csv) | 76ffeddd, minimum-cost fallback and a different scene-burst route. At 6 s, 46/60 episodes meet all four limits. |
+| Fallback comparison in Code Availability | [fixed_fallback.csv](runs/fixed_fallback.csv) and [matched.csv](runs/matched.csv) | 76ffeddd, same six routes and ten seeds, changing only the fallback at 6 s. |
+| Table XIII, Section VI.H | [planner_counts.csv](runs/planner_counts.csv) | Separate workload diagnostic at 6 s using 76ffeddd. See [planner counts](PLANNER_COUNTS.md). |
+
 ## Commands
 
 Run from the directory containing `horizon_sweep.py`. Use a new output name
 for each run. Each command prints the per-horizon summary as CSV.
+The first command reproduces Table VI. The next three supply the
+supplementary sweep and the matched controls.
 
     python horizon_sweep.py --repo /path/to/v2 --protocol legacy --workers 4 --output legacy.csv
     python horizon_sweep.py --repo /path/to/76ffeddd --protocol current --workers 4 --output current.csv
