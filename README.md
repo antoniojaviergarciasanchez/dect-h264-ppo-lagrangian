@@ -1,4 +1,4 @@
-# Stress-Resilient Model-Predictive RL for Embedded H.264 Video over DECT NR+
+# Stress-Resilient Model-Predictive Reinforcement Learning for Embedded H.264 Video Streaming over DECT NR+ in Mobile IoT Networks
 
 This repository contains the hardware-calibrated digital testbed, budget-aware
 receding-horizon planner, recurrent Proximal Policy Optimization (PPO)
@@ -11,6 +11,13 @@ Start with the [reproduction guide](reproducibility/README.md) for a
 result-by-result account, the exact commands and the remaining data gaps.
 The manuscript in `paper/` is an earlier version. Table and figure numbers
 in the guide refer to the 24-page manuscript.
+
+For **Table VI**, use the [original horizon sweep](diagnostics/README.md)
+(`v2.0.0`, `--protocol legacy`). At a six-second horizon, 40 of 60 episodes
+meet all four limits. The 46/60 result comes from a supplementary test of
+a different fallback rule. [Table XIII](diagnostics/PLANNER_COUNTS.md)
+reports planner workload in a separate run. See the [verification report](reproducibility/VERIFICATION.md)
+for the scope of each check.
 
 The long-horizon stress study evaluates a simulator calibrated against
 an embedded video chain. The [short-trial supplement](emulation/README.md)
@@ -81,7 +88,7 @@ bootstrap that resamples trained policies and then episodes within each
 policy. The plotter regenerates the publication figures and LaTeX result
 tables.
 
-## Build the manuscript
+## Build the earlier manuscript in `paper/`
 
 From the `paper/` directory, use an IEEE-compatible LaTeX installation:
 
@@ -114,4 +121,4 @@ because the manuscript imports generated tables from `results/`.
 - `results/long_horizon_stress_incremental.csv`: adjacent capability effects.
 - `results/long_horizon_stress_representative_traces.csv.gz`: selected traces.
 - `paper/figures/long_*.pdf`: publication vector figures.
-- `paper/main.tex`: independent IEEE manuscript.
+- `paper/main.tex`: earlier IEEE manuscript with its own figure and table numbering.
