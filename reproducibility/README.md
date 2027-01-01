@@ -1,4 +1,8 @@
-# Reproducing the 24-page IoT manuscript
+# Reproducing the earlier 24-page IoT manuscript
+
+> **Revised IoTJ study.** Use the [IoTJ replication package](https://github.com/antoniojaviergarciasanchez/dect-h264-ppo-lagrangian/releases/tag/iotj-replication-v3.0.0) for the retrained results and the additional component comparisons. Table VI reports **46/60** feasible 180-s episodes at six seconds with the minimum-cost fallback (`--protocol current`). The fixed fallback gives **40/60** on matched inputs. The separate planner-only comparison in Table IV has 41/60 feasible **1,800-s** episodes.
+>
+> The report below preserves the historical results and the names printed by the original verification programs.
 
 See [the verification results](VERIFICATION.md) for the completed runs,
 training differences and evidence gaps.
