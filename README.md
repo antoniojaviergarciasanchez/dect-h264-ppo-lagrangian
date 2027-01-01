@@ -5,26 +5,39 @@ receding-horizon planner, recurrent Proximal Policy Optimization (PPO)
 controller, controlled QARC-DECT baseline, nested capability study,
 long-horizon stress evaluation, publication artifacts, and IEEE manuscript.
 
-## Reproducing the 24-page IoT manuscript
+## IEEE IoT Journal revision and reproduction scope
 
-Start with the [reproduction guide](reproducibility/README.md) for a
-result-by-result account, the exact commands and the remaining data gaps.
-The manuscript in `paper/` is an earlier version. Table and figure numbers
-in the guide refer to the 24-page manuscript.
+Use the [IoTJ replication package v3.0.0](https://github.com/antoniojaviergarciasanchez/dect-h264-ppo-lagrangian/releases/tag/iotj-replication-v3.0.0) for the revised study.
+Download the attached **IoTJ_Replication_v3.0.0.zip** file, extract it, install
+its requirements and run `python verify_release.py` from its root.
+The automatic source archives on GitHub contain the code snapshot alone.
 
-For **Table VI**, use the [original horizon sweep](diagnostics/README.md)
-(`v2.0.0`, `--protocol legacy`). At a six-second horizon, 40 of 60 episodes
-meet all four limits. The 46/60 result comes from a supplementary test of
-a different fallback rule. [Table XIII](diagnostics/PLANNER_COUNTS.md)
-reports planner workload in a separate run. See the [verification report](reproducibility/VERIFICATION.md)
-for the scope of each check.
+The source and configuration for the main retraining run are pinned to
+[198d51be](https://github.com/antoniojaviergarciasanchez/dect-h264-ppo-lagrangian/tree/198d51bea17cf22c1a213cd61bf164dfecec9efb).
+The six-method run used 30 independently trained policies and 1,800 simulated
+episodes. The full controller met all four limits in 214 of 300 episodes
+and QARC-DECT in 86 of 300. The earlier archive in this repository has
+different numerical results. The [historical reproduction guide](reproducibility/README.md)
+and [verification report](reproducibility/VERIFICATION.md) describe that
+archive. The manuscript in `paper/` is also an earlier version.
 
-The long-horizon stress study evaluates a simulator calibrated against
-an embedded video chain. The [short-trial supplement](emulation/README.md)
-documents a separate comparison with a physical system. The stress-study
-outcomes are simulations. The initial calibration is archived as selected
-summaries. The historical policy checkpoints and the original short-trial
-executable are missing.
+The component comparison evaluates the deterministic planner once on each
+of 60 **1,800-s** route and evaluation-seed pairs. It met the four limits
+in 41 cases. Feasible 180-s window coverage was 50.1% with planning alone
+and 58.9% with planning and the learned actor. Changing just the mean delay
+limit from 459 to 458 ms reverses the episode ranking against QARC-DECT.
+The head-to-head performance comparisons are simulations.
+
+For **Table VI of the revised paper**, use the [current horizon sweep](diagnostics/runs/current.csv)
+with the minimum-cost fallback (`--protocol current`). At six seconds, **46/60**
+short **180-s** episodes meet all four limits. The fixed fallback
+(`--protocol legacy`) gives 40/60, as reported in the earlier manuscript.
+The [workload study](diagnostics/PLANNER_COUNTS.md) is a separate experiment.
+
+The [short-trial supplement](emulation/README.md) documents a distinct
+comparison with physical hardware. Agreement of nominal actions is not a
+long-horizon hardware benchmark. The aggregate data do not reproduce the
+original firmware, unarchived trial inputs or calibration campaign.
 
 ## Environment and tests
 
@@ -67,14 +80,14 @@ MCS-compatible record aggregation; radio power; and explicit IDR recovery.
 Every level retains the action set of the preceding level. QARC-DECT is trained
 on the same stress distribution and with the same interaction budget.
 
-## Recompute the published statistics from the archive
+## Recompute the statistics from the historical archive
 
 ```bash
 python reproducibility/check_long_horizon.py
 python reproducibility/check_claims.py
 ```
 
-These commands leave the published results intact. Directly invoking
+These commands leave the historical archive intact. Directly invoking
 `src/train_long_horizon.py`, `src/evaluate_long_horizon.py` or
 `src/plot_long_horizon.py` in the reference checkout can overwrite them.
 
