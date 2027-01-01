@@ -9,12 +9,14 @@ snapshot, then point `--repo` at its root (containing `src/` and `configs/`).
 The script checks both model files and the configuration against their
 expected digests. It uses no actor, PyTorch installation or trained weights.
 
+> **Revised IoTJ study.** Use the [IoTJ replication package](https://github.com/antoniojaviergarciasanchez/dect-h264-ppo-lagrangian/releases/tag/iotj-replication-v3.0.0) for the retrained results and the additional component comparisons. Table VI reports **46/60** feasible 180-s episodes at six seconds with the minimum-cost fallback (`--protocol current`). The fixed fallback gives **40/60** on matched inputs. The separate planner-only comparison in Table IV has 41/60 feasible **1,800-s** episodes.
+
 ## Which results enter the paper?
 
 | Result | Reference file | Protocol |
 |---|---|---|
-| Table VI, Section VI.F | [legacy.csv](runs/legacy.csv) | v2.0.0, fixed fallback. At 6 s, 40/60 episodes meet all four limits. |
-| Supplementary horizon sweep | [current.csv](runs/current.csv) | 76ffeddd, minimum-cost fallback and a different scene-burst route. At 6 s, 46/60 episodes meet all four limits. |
+| Earlier edition, Table VI | [legacy.csv](runs/legacy.csv) | v2.0.0, fixed fallback. At 6 s, 40/60 episodes meet all four limits. |
+| Revised Table VI, Section VI.F | [current.csv](runs/current.csv) | 76ffeddd, minimum-cost fallback and a different scene-burst route. At 6 s, 46/60 episodes meet all four limits. |
 | Fallback comparison in Code Availability | [fixed_fallback.csv](runs/fixed_fallback.csv) and [matched.csv](runs/matched.csv) | 76ffeddd, same six routes and ten seeds, changing only the fallback at 6 s. |
 | Table XIII, Section VI.H | [planner_counts.csv](runs/planner_counts.csv) | Separate workload diagnostic at 6 s using 76ffeddd. See [planner counts](PLANNER_COUNTS.md). |
 
@@ -22,8 +24,8 @@ expected digests. It uses no actor, PyTorch installation or trained weights.
 
 Run from the directory containing `horizon_sweep.py`. Use a new output name
 for each run. Each command prints the per-horizon summary as CSV.
-The first command reproduces Table VI. The next three supply the
-supplementary sweep and the matched controls.
+The second command reproduces the revised Table VI. The first is historical.
+The last two isolate the fallback change on matched inputs.
 
     python horizon_sweep.py --repo /path/to/v2 --protocol legacy --workers 4 --output legacy.csv
     python horizon_sweep.py --repo /path/to/76ffeddd --protocol current --workers 4 --output current.csv
@@ -91,6 +93,7 @@ git worktree add --detach ../dect-v2 fb866829ad902302012e064408f2b205f5b0deab
 python diagnostics/verify.py --rerun tmp/diagnostic-run --legacy-repo ../dect-v2 --workers 4
 ```
 
+The verifier retains the original labels in its output. For the revised paper, read the current sweep in `runs/current.csv`.
 The first command checks the archived rows, episode keys, thresholds,
 matched contrasts and printed statistics. The last command requires a new
 output directory. It recomputes 720 sweep episodes, 120 matched controls
