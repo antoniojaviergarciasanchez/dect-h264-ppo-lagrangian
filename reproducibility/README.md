@@ -42,7 +42,7 @@ python3 -m venv .venv
 python -m pip install -r requirements.txt
 export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 MPLBACKEND=Agg
 python -m unittest discover -s tests -v
-python -m unittest emulation.test_validation -v
+python -m unittest implementation.test_validation -v
 python reproducibility/check_screening.py
 python reproducibility/plot_screening.py --output tmp/figure2.pdf
 python reproducibility/compare_training.py --mode archive
@@ -55,7 +55,7 @@ python reproducibility/replay_traces.py --check-mask --check-summary
 
 The archive checks do not modify `results/`. Use a new path for the Fig. 2
 plot. See [the screening notes](SCREENING.md) for the source data and
-[the validation supplement](../emulation/README.md) for the required log format.
+[the validation supplement](../implementation/README.md) for the required log format.
 
 ### Stress statistics and action replay
 

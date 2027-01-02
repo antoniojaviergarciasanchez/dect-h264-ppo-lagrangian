@@ -6,7 +6,7 @@ from decimal import Decimal as D
 import json
 from pathlib import Path
 
-DATA = Path(__file__).resolve().parents[1] / "emulation"
+DATA = Path(__file__).resolve().parents[1] / "implementation"
 
 
 def read(name):
