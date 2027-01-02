@@ -34,7 +34,7 @@ short **180-s** episodes meet all four limits. The fixed fallback
 (`--protocol legacy`) gives 40/60, as reported in the earlier manuscript.
 The [workload study](diagnostics/PLANNER_COUNTS.md) is a separate experiment.
 
-The [short-trial supplement](emulation/README.md) documents a distinct
+The [short-trial supplement](implementation/README.md) documents a distinct
 comparison with physical hardware. Agreement of nominal actions is not a
 long-horizon hardware benchmark. The aggregate data do not reproduce the
 original firmware, unarchived trial inputs or calibration campaign.
@@ -48,7 +48,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
-python -m unittest emulation.test_validation -v
+python -m unittest implementation.test_validation -v
 ```
 
 ## Train and evaluate the long-horizon controllers
