@@ -1,6 +1,0 @@
-capture,role,sensor_hz,nominal_pictures,model_seed
-A,calibration,25,500,5101
-B,calibration,29,580,5102
-C,calibration,27,540,5103
-D,evaluation,26,520,5104
-E,evaluation,28,560,5105

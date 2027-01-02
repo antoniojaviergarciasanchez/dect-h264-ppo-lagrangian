@@ -1,7 +1,0 @@
-capture,initial_gop,reference_kbps,simulator_kbps,bitrate_mae_kbps,matches,decisions,reference_recovery_ms,simulator_recovery_ms,recovery_mae_ms
-D,3,45.93,46.03,0.29,298,300,280.1,274.3,5.8
-D,6,44.32,45.19,0.87,298,300,404.7,406.5,36.9
-D,9,39.03,39.41,0.65,293,300,472.3,475.3,8.6
-E,3,47.89,47.99,0.34,297,300,328.9,325.0,31.1
-E,6,48.95,51.11,2.17,294,300,411.6,398.5,13.1
-E,9,42.45,42.39,0.87,285,300,539.2,487.5,57.2
